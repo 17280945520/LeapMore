@@ -33,7 +33,7 @@ license = gm_group.files.find { |file| file.path == 'GmSSL-LICENSE.txt' } || gm_
 main.resources_build_phase.add_file_reference(license, true)
 
 shared_widget_sources = %w[VehicleActionIntent.swift LeapWidgetStorage.swift WidgetSnapshot.swift QuickVehicleIntent.swift DirectQuickRuntime.swift BackendTransport.swift]
-(%w[LeapPlugins.swift LeapLanPlugin.swift LeapMapPlugin.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift RecordingCadence.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift LauncherShortcuts.swift VehicleKeyGrant.swift VehicleKeyProtocol.swift VehicleKeyDiagnostics.swift VehicleBluetoothPlugin.swift PairedVehicleGrant.swift PairedVehicleEnvelope.swift PairedVehicleDevice.swift] + shared_widget_sources).each do |name|
+(%w[LeapPlugins.swift LeapLanPlugin.swift LeapMapPlugin.swift LeapGlassNavigationPlugin.swift LeapCheckInPlugin.swift LeapTripPlugin.swift TripRecorder.swift RecordingCadence.swift TripRecordingStore.swift VehicleShortcuts.swift RecordingShortcuts.swift LauncherShortcuts.swift VehicleKeyGrant.swift VehicleKeyProtocol.swift VehicleKeyDiagnostics.swift VehicleKeyTransport.swift VehicleBluetoothPlugin.swift PairedVehicleGrant.swift PairedVehicleEnvelope.swift PairedVehicleDevice.swift] + shared_widget_sources).each do |name|
   FileUtils.cp(File.join(native, name), File.join(project_root, 'App'))
   add_source(app_group, main, name)
 end
@@ -125,6 +125,7 @@ unless widget
   embedded = phase.add_file_reference(widget.product_reference)
   embedded.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy', 'CodeSignOnCopy'] }
 end
+widget_sources << 'WidgetLayout.swift' # Generated alongside the widget assets.
 widget_sources.each { |name| add_source(widget_group, widget, name) }
 catalog = widget_group.files.find { |file| file.path == 'WidgetAssets.xcassets' } || widget_group.new_file('WidgetAssets.xcassets')
 widget.resources_build_phase.add_file_reference(catalog, true)

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { pairNativeRecords, verifyNativeRecords, shows } from './backend-integration.mjs';
 import { browser, wait } from './cdp.mjs';
 
-function installFixture(records) {
+export function installFixture(records) {
   const vehicle = { id: 'car', vin: records?.vin ?? 'TEST0000000000000', model: 'C10', carType: 'C10', boundOwner: true };
   const expiresAt = Date.now() + 86400000;
   const credentials = { account: { userId: 'owner', token: 'fixture', expiresAt }, deviceId: 'fixture', vehicles: [vehicle],
@@ -198,7 +198,7 @@ export async function checkIOSBluetooth(b, records) {
   await until(`document.querySelector('.bluetooth-diagnostics summary')?.innerText.includes('系统错误码 7')`);
   await b.click('.bluetooth-diagnostics summary');
   await until(`document.body.innerText.includes('已向系统发起蓝牙连接')`);
-  await b.click('.diagnostic-pair .ink-button');
+  await b.click('.diagnostic-pair [aria-haspopup="dialog"]');
   for (const [format, saved] of [['TXT', 'saveText'], ['CSV', 'saveCsv']]) {
     await until(`!!document.querySelector('.diagnostic-exports button:not(:disabled)')`);
     await b.click('[aria-label="导出诊断报告（' + format + '）"]');
@@ -223,7 +223,7 @@ export async function checkIOSBluetooth(b, records) {
     assert.ok(records.operations.includes('pair') && records.operations.includes('history/trips/list') &&
       records.operations.includes('history/charging/history'));
     assert.ok(records.operations.includes('diagnostics/summary'));
-    assert.ok(records.operations.every(op => ['pair', 'vehicles', 'diagnostics/summary'].includes(op) || op.startsWith('history/')));
+    assert.ok(records.operations.every(op => ['info', 'pair', 'vehicles', 'diagnostics/summary'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
     assert.deepEqual(b.errors, []);
     console.log('PASS records-only', records.ha_token ? 'HA' : 'HTTP',
       'simulated iOS direct Bluetooth picker, four touch attempts, cancel, timeout, connect, diagnostics and retained history');

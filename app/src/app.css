@@ -187,7 +187,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .amap-key-steps p, .background-lock-note p { margin: 3px 0 0; }
 .amap-key-steps a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .reward-sheet > .row, .reward-wechat summary.row { min-height: 56px; padding: 0; font-size: 16px; cursor: pointer; }
-.reward-heading h1 { font-size: 21px; margin: 0; }
 .reward-wechat summary::-webkit-details-marker { display: none; }
 .reward-wechat[open] summary .v { transform: rotate(180deg); }
 .reward-wechat img { display: block; width: min(100%, 256px); height: auto; margin: 0 auto; padding-bottom: 14px; }
@@ -201,17 +200,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .app-screen :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .app-dialog :where(input:not([type=range],[type=checkbox],[type=color],[type=file]), select, textarea) { font-size: 16px; }
 .home-mini-map .amap-view { border-radius: 0; }
-/* WebKit 16 can place the grid row outside this flex item after a tab switch. */
-.home-entries { display: flex; padding: 0; }
-.home-entries .entry { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  appearance: none; min-height: 60px; gap: 5px; padding: 8px 4px; border: 0; background: transparent;
-  text-align: center; font: inherit; color: inherit; cursor: pointer; }
-.home-entries .entry-ic { width: 24px; height: 24px; color: var(--icon-outline); background: none; }
-.home-entries .entry-title { font-size: 12px; }
-.home-entries .entry[data-pressure-alert] .entry-ic { position: relative; }
-.home-entries .entry[data-pressure-alert] :is(.entry-title, .entry-ic) { color: var(--error); }
-.home-entries .entry[data-pressure-alert] .entry-ic::after { content: ''; position: absolute; top: -1px; right: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
-.home-entries .entry[data-scheduled]::after { content: ''; position: absolute; inset-block-start: 8px; inset-inline-end: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
 .vehicle-surfaces { position: relative; }
 .vehicle-surfaces[data-view='appearance'] { height: 100%; }
 .vehicle-scene { position: absolute; z-index: 2; }
@@ -231,11 +219,8 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
 .home-model .static3d, .home-model .car-image-missing { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .home .hero::after { z-index: 3; }
 .home-caption { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; padding-top: 8px; font-size: 10px; color: var(--text2); }
-.hero-title, .hero-title .name, .map-top { min-width: 0; }
-.hero-title .name-btn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.name-chev { display: inline-flex; align-items: center; justify-content: center; color: inherit; }
-.hero-lock .pending-lock { margin-top: 6px; }
-.hero-sentry { --sentry-ink: #8f1e29; margin-bottom: 4px; }
+.map-top { min-width: 0; }
+.hero-sentry { --sentry-ink: #8f1e29; }
 [data-night-sky] .hero-sentry { --sentry-ink: #ffa3a8; }
 .sentry-indicator {
   display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--sentry-ink);
@@ -245,8 +230,6 @@ html.widget-control-window, .widget-control-window body, .widget-control-window 
   content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
 }
-.hero-lock .lock-open-status { color: #a44955; }
-[data-night-sky] .hero-lock .lock-open-status { color: #f5a0aa; }
 button.vcard { appearance: none; font: inherit; text-align: left; color: inherit; }
 .vcard { width: 100%; margin-bottom: 10px; }
 .vcard.selected { background: rgba(var(--accent-rgb), .08); }
@@ -271,8 +254,6 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .preheat-week button { min-height: 40px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--card-2); color: var(--text); }
 .preheat-week button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 17%, var(--card)); border-color: var(--accent); }
 .preheat-week button:disabled { opacity: .55; }
-.location-map .amap-car { width: 26px; height: 26px; padding: 0; border: 1px solid white; border-radius: 50%; }
-.location-map-empty { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; color: var(--text2); text-align: center; }
 .location-favorites .row .v { flex: none; white-space: nowrap; }
 .location-favorites { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .location-favorites .row .t { overflow-wrap: anywhere; }
@@ -336,7 +317,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .mapping-row { display: grid; grid-template-columns: minmax(0, .88fr) minmax(0, 1fr); align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .mapping-row :is(select, input), .setting-select { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: var(--r-xs); background-color: var(--card-2); color: var(--text); padding: 8px 6px; }
 .filter-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 9px 0; }
-.record-summary-note { margin: -6px 0 12px; padding-inline: 4px; }
+.records-page .record-summary-note { margin: 8px 0 12px; padding-inline: 4px; font-size: 12px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
 .records-page { touch-action: pan-y pinch-zoom; min-height: 70dvh; }
 /* Composite records together so Android WebView presents the page in one frame. */
 .records-page[data-platform="android"] { transform: translateZ(0); }
@@ -383,7 +364,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .record-fold-toggle[aria-expanded=true] > svg:last-child, .record-fold[open]:not([data-closing='true']) > .record-fold-toggle > svg:last-child { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .record-fold > .record-fold-toggle > svg:last-child { transition: none; } }
 .record-fold > .record-fold-toggle:focus-visible, .sample-timeline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
-.record-month > .record-fold-toggle { width: 100%; text-align: left; min-height: 46px; background: var(--card); border: 0; border-radius: var(--r-xs); }
+.record-month > .record-fold-toggle { width: 100%; text-align: left; min-height: max(48px, var(--tap-size)); padding-inline: clamp(12px, 3.7vw, 14px); background: var(--card); border: 0; border-radius: var(--r-xs); }
 .record-month > button > svg:first-child { color: var(--icon-outline); }
 .month-title { flex: 1; color: var(--text); font-weight: 600; }
 .record-month-items { padding-top: 6px; margin-inline-start: 10px; padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
@@ -623,7 +604,6 @@ html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) 
   .app-dialog .sheet { padding-inline: 14px; }
   .field { padding-inline: 10px; }
   .tariff-sheet .confirm-btns { margin-top: 12px; }
-  .widget-page .widget { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .screen .tab-indicator, .app-dialog .sheet, .app-dialog.scrim, .cmd-spin, .c3d-loader::before { transition: none; animation: none; }
@@ -686,6 +666,13 @@ html[data-theme="dark"] { color-scheme: dark; }
 .ble-status svg { flex: none; }
 .bluetooth-key-card .secH :is(.switch, .pill) { margin-inline-start: auto; }
 .bluetooth-key-card .row { padding-inline: 0; }
+.key-progress, .key-candidates { margin-block: 4px 18px; }
+.key-progress strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.45; margin-block: 12px 4px; }
+.key-progress .control-help, .key-candidates .control-help { font-size: 14px; }
+.key-connection-notice { font-size: 15px; line-height: 1.5; margin: 6px 0; }
+.key-retry-help { margin-bottom: 16px; font-size: 13px; }
+.key-rescan { display: block; min-height: 44px; margin-inline: auto; padding-inline: 12px; }
+.key-candidates .row .t, .key-progress .row .t { white-space: normal; overflow-wrap: anywhere; }
 .key-authorization > .hint { margin-block: 6px 14px; line-height: 1.55; }
 .key-authorization > .control-help { margin-block: 10px; }
 .backend-key-record { margin: 0 0 12px; font-size: 14px; line-height: 1.55; }
@@ -729,6 +716,7 @@ html[data-theme="dark"] { color-scheme: dark; }
 .sentry-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ble-status.connected { color: var(--icon-outline); }
 .near-page .cRow > svg { color: var(--icon-outline); }
+.prepare-card .secH .more { min-height: var(--tap-size); }
 .appbar > .ble-status { margin-inline-end: 6px; }
 .near-page > .seg { margin-bottom: 12px; }
 .near-page > .seg button { min-height: 38px; }
@@ -929,7 +917,7 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .cabin-switch, .cabin-seat-actions { border-radius: 13px; background: var(--tile-face); box-shadow: var(--tile-shadow); }
 .cabin-switch, .cabin-fridge { position: absolute; display: grid; place-content: center; justify-items: center; gap: 2px; }
 .cabin-switch { width: 44px; height: 44px; top: 6px; }
-.cabin-switch span { font-size: 9px; line-height: 1.2; }
+.cabin-switch span { font-size: 10px; line-height: 1.2; }
 .cabin-switch[data-place=left] { left: 0; }
 .cabin-switch[data-place=right] { right: 0; }
 .cabin-switch[data-place=right] svg { transform: scaleX(-1); }
@@ -944,7 +932,7 @@ html[data-theme="dark"] .cabin-stage::before { opacity: .9; }
 .cabin-level { position: relative; display: grid; place-items: center; width: 54px; height: 44px; background: transparent; }
 .cabin-level + .cabin-level { border-top: 1px solid var(--line); }
 .cabin-level span { position: absolute; right: 4px; bottom: 3px; font-size: 9px; line-height: 1; }
-.cabin-level[data-active=true] span { font-size: 10px; font-weight: 650; }
+.cabin-level[data-active=true] span { font-size: 12px; font-weight: 650; }
 .cabin-level .seat-wave { opacity: .25; }
 .cabin-level[data-active=true] .wave-one,
 .cabin-level[data-level="2"] .wave-two,

@@ -59,8 +59,8 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
     mode === '2d' && visual.picture?.[0] === 'market' ? market?.model ?? visual.modelName : visual.modelName;
   const paintList = visual.colors.length ? visual.colors.map(row => [row.name, row.hex] as const) : files.usesModel ? [] : paints;
   const show3DSettings = mode === '3d' && !visual.autoPicture && !visual.noModel;
-  const panelTitle = show === 'paint' ? '自定义车漆' : show3DSettings ? '3D 设置' : '外观设置';
-  const modelLabel = show3DSettings ? ' · 3D 车模' : modelStatus === '2d' ? ' · 2D 车模' : '';
+  const panelTitle = show === 'paint' ? '自定义车漆' : '车辆外观';
+  const modelLabel = show3DSettings ? ' · 3D 车模' : modelStatus === '2d' ? ' · 2D 车图' : '';
   const previewTip = {
     full: files.usesModel ? '左右拖动旋转 · 双击复位' : '拖动旋转 · 双指缩放 · 双击复位',
     loading: visual.autoPicture ? '正在读取车辆外观图' : '正在加载 3D 车模',
@@ -70,14 +70,13 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       visual.picture?.[0] === 'vin' ? 'VIN 原车图' : visual.picture?.[0] === 'market' ?
       [market?.model, market?.trim, market?.color].filter(Boolean).join(' · ') : visual.demoC10 && mode === '3d' ?
       shownPaint.name === '自定义' ? '静态示意 · 已匹配相近车漆' : '静态预览 · ' + shownPaint.name :
-      visual.picture?.[0] === 'local' ? '本地示例 · 原车外观' : '2D 车辆外观',
+      visual.picture?.[0] === 'local' ? visual.reviewC10 ? 'C10 · 本地静态图' : '本地示例 · 原车外观' : '2D 车辆外观',
   }[modelStatus];
   return <div className="stage3d appearance-layout" data-settings-open={!!show} data-wrap-editor={show === 'wrap' || undefined}
     data-static-settings={show === 'settings' && mode === '2d' || undefined}>
     <div className="appearance-preview" ref={modelSlot} data-scene={mode === '3d' ? visual.scene : undefined}>
     <div className="hud"><ParentPageLink className="iconbtn glass" to="/home" aria-label="返回" data-page-back><Icon name="back" size={21} /></ParentPageLink><div className="appearance-tools">
-      <button className="iconbtn glass" onClick={() => { setPaused(false); setMode(mode === '3d' ? '2d' : '3d'); if (show === 'wrap') setShow('settings'); }} aria-label={mode === '3d' ? '切换静态图' : '切换 3D 车模'}>{mode === '3d' ? '2D' : '3D'}</button>
-      <button className="iconbtn glass" onClick={() => setShow(active => active === 'settings' ? null : 'settings')} aria-label="3D 设置"
+      <button className="iconbtn glass" onClick={() => setShow(active => active === 'settings' ? null : 'settings')} aria-label="外观设置"
         aria-expanded={!!show} aria-controls={show ? 'appearance-settings' : undefined}><Icon name="gear" size={18} /></button></div></div>
     {previewTip && !visual.fallback && <div className="c3d-tip">{previewTip}</div>}
     </div>
@@ -102,19 +101,21 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
           onClick={() => setShow(show === 'settings' ? null : 'settings')}><Icon name={show === 'settings' ? 'x' : 'back'} size={17} /></button>
       </header>
     {show === 'settings' && <>
+      <div className="c3d-sec appearance-choice"><div className="c3d-sec-h">显示模式</div>
+        <Seg options={[[ '3d', '3D 车模'], ['2d', '2D 车图']]} current={mode}
+          choose={next => { setPaused(false); setMode(next); }} label="显示模式" /></div>
       {show3DSettings && <div className="c3d-sec"><div className="c3d-sec-h paint-heading">车漆 <span role="status">{shownPaint.name}</span></div>
       <div className="swatches" role="group" aria-label="原厂车漆">{paintList.map(([name, hex]) => <button key={name} className="swatch" title={name} aria-label={name}
         aria-pressed={shownPaint.name === name} onClick={() => visual.setPaint(hex, name)}><i style={{ background: hex }} /><span><Icon name="check" size={12} /></span></button>)}
         <button className="swatch swatch-custom" aria-label="自定义车漆" aria-pressed={shownPaint.name === '自定义'}
           onClick={() => { setColor(paintHSV(shownPaint.hex)); setShow('paint'); }}><i style={shownPaint.name === '自定义' ? { backgroundColor: shownPaint.hex } : undefined}><Icon name="plus" size={17} /></i></button></div></div>}
-      <div className="c3d-sec appearance-choice"><div className="c3d-sec-h">车模显示</div><Seg options={[[ '3d', '自动 / 3D'], ['2d', '仅 2D']]} current={mode} choose={next => { setPaused(false); setMode(next); }} label="车模显示" /></div>
       {mode === '2d' && <div className="c3d-sec appearance-choice" data-has-photo={!!files.selection.photo || undefined}><div className="c3d-sec-h">2D 图片来源</div>
         <Seg options={files.selection.photo ? [['auto', '自动获取'], ['market', '商城选图'], ['imported', '本机图片']] : [['auto', '自动获取'], ['market', '商城选图']]}
           current={visual.source} choose={visual.setSource} label="2D 图片来源" />
-        {visual.source === 'auto' && <p className="market-note">{m.simulated ? '按当前演示车辆匹配本地原车图。' : '按当前车辆 VIN 读取官方原车图。'}</p>}</div>}
+        {visual.source === 'auto' && <p className="market-note">{visual.reviewC10 ? '使用本机 C10 日间和夜间车图，跟随应用主题。' :
+          m.simulated ? '按当前演示车辆匹配本地原车图。' : '按当前车辆 VIN 读取官方原车图。'}</p>}</div>}
       {picking && <MarketPicker key={[m.profileScope, m.vehicleId, m.vehicle?.vin].join('/')} selection={market} select={visual.setMarket} car={family}
         year={knownYear || metadata.data?.year} energy={m.current.powertrain === 'reev' ? '增程' : '纯电'} />}
-      <AppearanceFiles key={files.key + mode} visual={visual} activate={() => setPaused(false)} />
       {show3DSettings && <>
       <div className="c3d-sec"><div className="c3d-sec-h">背景</div><div className="scene-picker" role="group" aria-label="背景">
         {backgrounds.map(([id, label], index) => <button type="button" key={id} aria-pressed={background === id}
@@ -124,9 +125,13 @@ export function AppearancePage({ active, show, setShow, visual, setPaused, model
       </div></div>
       {!files.usesModel && <div className="c3d-sec"><div className="c3d-sec-h">车衣</div><div className="seg"><button onClick={() => setWrap(() => ({}))} className={!Object.keys(wrap).length ? 'on' : ''}>原厂车漆</button><button onClick={() => setShow('wrap')}>自定义车衣</button></div></div>}
       <div className="c3d-sec"><div className="c3d-sec-h">渲染</div><Seg options={[[ 'high', '高清'], ['power', '省电']]} current={quality} choose={setQuality} label="渲染" /></div>
-      {!files.usesModel && (cloud.data || clearModel.isPending || clearModel.isError) && <button className="link" disabled={clearModel.isPending}
-        onClick={() => clearModel.mutate()}>{clearModel.isPending ? '正在清理…' : '清理模型缓存'}</button>}
       </>}
+      <div className="appearance-advanced">
+        <div className="c3d-sec-h">高级设置</div>
+        <AppearanceFiles key={files.key + mode} visual={visual} activate={() => setPaused(false)} />
+        {show3DSettings && !files.usesModel && (cloud.data || clearModel.isPending || clearModel.isError) && <button className="link" disabled={clearModel.isPending}
+          onClick={() => clearModel.mutate()}>{clearModel.isPending ? '正在清理…' : '清理模型缓存'}</button>}
+      </div>
       {visual.demoC10 && modelStatus === '2d' && mode === '3d' && <p className="tiny muted">当前使用静态车漆预览。车衣与渲染效果需加载 3D 车模。</p>}
       {status && <p className="tiny muted" role="status">{status}</p>}
       <button className="btn ink-button" onClick={() => setShow(null)}>完成</button>

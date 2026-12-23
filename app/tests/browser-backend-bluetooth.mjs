@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 import { browser, wait } from './cdp.mjs';
 import { capture } from './backend-integration.mjs';
 
 // Exercise the real backend clients with isolated WebSocket / Capacitor transports.
 // No local vehicle session or key exists. Any direct client or BLE call is a failure.
-function installFixture(platform, kind, diagnostics = false) {
+export function installFixture(platform, kind, diagnostics = false) {
   const lab = window.c10Fixture;
   const url = 'https://service.invalid';
   const vehicle = { id: 'second', vin: 'TEST0000000000000', model: kind === 'server' ? 'C11' : 'T03', carType: platform === 'ios' ? 'C16' : 'B10', nickname: '测试车辆', year: 2026,
@@ -160,10 +161,11 @@ function installFixture(platform, kind, diagnostics = false) {
   };
 }
 
-if (process.argv.includes('--delegation')) {
+const main = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (main && process.argv.includes('--delegation')) {
   const { checkDelegation } = await import('./c10-delegation.mjs');
   await checkDelegation(installFixture);
-} else for (const kind of ['server', 'ha']) for (const platform of ['ios', 'android']) {
+} else if (main) for (const kind of ['server', 'ha']) for (const platform of ['ios', 'android']) {
   const b = await browser('about:blank', 390, 844);
   async function until(expression) {
     for (let i = 0; i < 100; i++) {
@@ -180,7 +182,7 @@ if (process.argv.includes('--delegation')) {
       assert.equal(await b.run('window.diagnosticReads'), 0);
       await b.click('.service-diagnostics button');
       await until('document.querySelector(".service-diagnostics")?.innerText.includes("轮询间隔 6 秒")');
-      await b.click('.diagnostic-pair .ink-button');
+      await b.click('.diagnostic-pair [aria-haspopup="dialog"]');
       for (const [format, saved] of [['TXT','saveText'], ['CSV','saveCsv']]) {
         await until('!!document.querySelector(".diagnostic-exports button:not(:disabled)")');
         await b.click('[aria-label="导出诊断报告（' + format + '）"]');
@@ -223,6 +225,11 @@ if (process.argv.includes('--delegation')) {
       }
       await until('document.querySelector(\'.bluetooth-key-card [role=status]\')?.innerText.includes(' + JSON.stringify(message) + ')');
       await until('document.querySelector(".backend-key-record")?.innerText.includes(' + JSON.stringify(expected) + ')');
+      const minTarget = platform === 'android' ? 48 : 44;
+      assert.ok(await b.run(`(() => {
+        const button = document.querySelector('.bluetooth-key-card .link');
+        return button.textContent === '重新检查' && button.offsetHeight >= ${minTarget} && button.offsetWidth >= ${minTarget};
+      })()`), platform + ' 蓝牙重新检查触控区域');
       if (kind === 'ha' && platform === 'android' && ['none', 'paused'].includes(record))
         await capture(b, 'local-key-' + record);
       assert.equal(await b.run('document.querySelector(\'.bluetooth-key-card [role=switch]\')?.disabled'), true);

@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { browser, wait } from './cdp.mjs';
-import { input, pressButton, shows, until, capture } from './backend-integration.mjs';
+import { input, pressButton, shows, until, capture, homeReady } from './backend-integration.mjs';
 
 function loopback(name) {
   const endpoint = new URL(process.env[name]);
@@ -29,7 +29,6 @@ const repository = resolve(process.env.LEAPMORE_SERVICE_ROOT);
 const python = process.env.LEAPMORE_PYTHON || 'python3.12';
 const seedFile = fileURLToPath(new URL('./backend-archive-fixture.py', import.meta.url));
 const archiveOps = ['v1/bootstrap', 'v1/pull', 'v2/membership', 'v2/memberships'];
-const home = phone => until(phone, '/后端采集|后端接收/.test(document.body.innerText)', 'backend home');
 const positionKeys = ['2', '3', '3724', '3725', '2190', '2191', 'longitude', 'latitude', 'legacy_latitude_wgs84', 'legacy_longitude_wgs84'];
 
 async function seed(env) {
@@ -129,15 +128,24 @@ async function monitor(phone, base, vehicle) {
 async function stored(scope, hidden, cursor, keys) {
   const {loadBackend} = await import('/src/data/ha/backend.ts');
   const {readDataset} = await import('/src/data/localDatabase.ts');
-  const {archivePointer, archiveKey, ledgerKey} = await import('/src/data/ha/cacheKeys.ts');
+  const {archiveKey, ledgerKey} = await import('/src/data/ha/cacheKeys.ts');
+  const {archiveHead, archiveReader} = await import('/src/data/ha/archiveStore.ts');
   const connection = await loadBackend();
   if (!connection || connection.vehicles.length !== 1) return;
   const [vehicle] = connection.vehicles;
-  const config = {url: connection.url, localScope: connection.accountScope + (hidden ? ':no-position' : ''), days:30};
+  const config = {url: connection.url, localScope: connection.accountScope + (hidden ? ':no-position' : ''),
+    backendVehicle:vehicle.id,hideLocation:hidden,days:30};
   const key = archiveKey(config, scope.source_id, scope.dataset_id, scope.vehicle_id);
-  if (await readDataset(archivePointer(config, scope.vehicle_id)) !== key) return;
-  const archive = await readDataset(key);
-  if (archive?.cursor !== cursor) return;
+  const snapshot = await readDataset(archiveHead(config, scope.vehicle_id));
+  if (snapshot?.scope !== key || snapshot.cursor !== cursor) return;
+  const archive = {observations:{},records:{},membership:{}};
+  const reader = archiveReader(snapshot);
+  for await (const block of reader.observations()) Object.assign(archive.observations,block);
+  for await (const group of reader.records()) for (const row of group) {
+    archive.records[row.key]=row.record;
+    archive.membership[row.key]=row.membership;
+  }
+  await reader.verify();
   const ledger = await readDataset(ledgerKey(config, vehicle.vin));
   if (!ledger) return;
   const frames = Object.values(archive.observations);
@@ -258,7 +266,7 @@ async function verifyArchive(env, known) {
     assert.equal(response.status, 200, 'admin ' + op);
     return (await response.json()).result;
   };
-  async function start() {
+  async function start(previousSamples = known.polls) {
     child = spawn(python, ['-B', '-m', 'server'], {
       cwd:repository, env:{...env, PORT:String(port)}, stdio:['ignore', 'ignore', 'inherit'],
     });
@@ -270,7 +278,9 @@ async function verifyArchive(env, known) {
         assert.equal(status.vehicles.length, 2);
         const car = status.vehicles.find(v => v.trips === known.trips);
         assert.ok(car && car.charges === known.charges && !car.problem);
-        if (car.received_at) return car;
+        // The current state is published before the archive transaction commits.
+        // Wait for both so a restart really adds a new sample for cursor testing.
+        if (car.received_at && car.samples > previousSamples) return car;
       }
       await wait(100);
     }
@@ -285,13 +295,13 @@ async function verifyArchive(env, known) {
   }
   const press = label => pressButton(phone, label);
   async function verifyPhase(phase, before) {
-    await home(phone);
+    await homeReady(phone);
     if (phase.hidden) await shows(phone, '车辆定位未授权');
     const result = await committed(phone, phase, known, before);
     await summary(phone, phase, false, known.trips);
     await summary(phone, phase, true, known.charges);
     await phone.run('location.hash="/home"');
-    await home(phone);
+    await homeReady(phone);
     await wait(350);
     assert.deepEqual(phase.errors, []);
     assert.deepEqual(phase.httpErrors, []);
@@ -307,8 +317,10 @@ async function verifyArchive(env, known) {
     const dir = await mkdtemp(join(env.LEAPMORE_DATA_DIR, 'download-'));
     await phone.send('Page.setDownloadBehavior', {behavior:'allow',downloadPath:dir});
     await phone.run('location.hash="/records-source"');
-    await shows(phone,'导出历史档案');
-    await phone.run('[...document.querySelectorAll("button.row")].find(b=>b.innerText.includes("导出历史档案")).click()');
+    await shows(phone,'数据管理');
+    await phone.click('.records-source a[href$="/data-management"]');
+    await shows(phone,'导出后端历史档案');
+    await phone.click('button[aria-label="导出后端历史档案"]');
     await press('同步并核对');
     await until(phone,'/已核对|不一致|未能获取完整档案/.test(document.body.innerText)','export ready',90_000);
     await capture(phone,'archive-seven-'+label);
@@ -331,7 +343,7 @@ async function verifyArchive(env, known) {
   }
   async function restart(phase, result) {
     await stop();
-    const fresh = await start();
+    const fresh = await start(result.observations);
     assert.ok(fresh.samples > result.observations);
     const next = phase(result.report.grants.location ? 'reload' : 'reload-no-location', !result.report.grants.location);
     await phone.reload();
@@ -341,6 +353,7 @@ async function verifyArchive(env, known) {
     const grant = ['state','mileage', ...(!hidden ? ['location'] : [])];
     const invitation = await admin('invite', {grants:{[car.vehicle_ref]: grant}});
     await press('连接个人后端');
+    await press('Docker');
     await input(phone, '#backend-address', base);
     await input(phone, '#backend-code', invitation.code);
     await press('验证并查看车辆');
@@ -348,7 +361,7 @@ async function verifyArchive(env, known) {
     await press('确认连接');
     await until(phone, 'document.querySelectorAll(".vcard").length===1', 'only the authorized car');
     await press('进入车辆');
-    await until(phone, '/稍后设置|后端采集|后端接收/.test(document.body.innerText)', 'home or setup');
+    await until(phone, 'document.body.innerText.includes("稍后设置") || !!document.querySelector(".hero-tire")', 'home or setup');
     if (await phone.run('document.body.innerText.includes("稍后设置")')) await press('稍后设置');
   }
   try {
@@ -362,9 +375,32 @@ async function verifyArchive(env, known) {
     const first = await verifyPhase(full);
     await verifyExport(await restart(phase, first), 'full');
 
+    // No local data should change after cancelling any of the management actions.
+    await until(phone, '!document.querySelector("dialog[open]")', 'archive saved');
+    assert.equal(await phone.run('!!document.querySelector("[aria-label=合并本机历史]")'),false);
+    await phone.click('button[aria-label="清除本机记录"]');
+    await shows(phone,'输入「清除本机记录」');
+    await input(phone,'[aria-label="输入清除本机记录"]','清除本机记录');
+    await until(phone, '!!document.querySelector("dialog[open] button.danger:enabled")', 'confirmation accepted');
+    await press('取消');
+    await until(phone, '!document.querySelector("dialog[open]") && location.hash === "#/data-management"', 'clear cancel');
+    await phone.click('[data-page-back]');
+    await until(phone, 'location.hash === "#/records-source"', 'management returns to sync');
+    await summary(phone, full, false, known.trips);
+
     // Keep the browser's IndexedDB intact. Re-pair this same phone and VIN without location.
-    await phone.run('location.hash="/backend"');
-    await press('断开连接或切回手机直连');
+    await phone.run('location.hash="/mine"');
+    await shows(phone,'账号与连接');
+    await phone.click('.mine-page a[href$="/backend"]');
+    await shows(phone,'后端接收');
+    assert.equal(await phone.run('document.querySelectorAll(".connection-times dd").length'), 2);
+    assert.equal(await phone.run('document.body.innerText.includes("最近有效采样")'),false);
+    await phone.click('[data-page-back]');
+    await until(phone,'location.hash === "#/mine" && !!document.querySelector(".mine-page")','connection returns to mine');
+    await phone.click('.mine-page a[href$="/backend"]');
+    await press('断开这部手机');
+    await shows(phone,'本机历史按车架号保留');
+    assert.equal(await phone.run('!!document.querySelector("a[href*=transfer]")'),false);
     await press('断开连接');
     await until(phone, '!!document.querySelector("#login-phone")', 'disconnected');
     const restricted = phase('no-location', true);

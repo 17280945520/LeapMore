@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import md5 from 'blueimp-md5';
-import { input, pressButton, shows, until } from './backend-integration.mjs';
+import { homeLock, input, lockEnabled, pressButton, shows, until } from './backend-integration.mjs';
 
 const api = 'https://studio-local-demo.api-inference.modelscope.net';
 const deviceHeader = 'X-LeapMore-Authorization';
@@ -82,6 +82,7 @@ export async function studioGateway(phone, { origin, base, packaged }) {
   };
   async function fill(code, records = false, reject = true) {
     const invitation = 'com.leapmore.app://pair#' + new URLSearchParams({ kind: 'server', url: api, code });
+    await press('魔搭');
     await input(phone, '#backend-address', records ? 'https://local-demo.ms.show' : invitation);
     if (records) await input(phone, '#backend-code', code);
     await shows(phone, '魔搭访问令牌');
@@ -161,13 +162,13 @@ export async function studioGateway(phone, { origin, base, packaged }) {
   }
   async function rejectedControl() {
     await phone.run('window.expireStudioAt("control/submit")');
-    await phone.click('.lock-state');
+    await phone.click(homeLock);
     await input(phone, '[aria-label="零跑操作密码"]', '246810');
     await press('确认发送');
     await until(phone, '/魔搭/.test(document.body.innerText)', 'gateway denial');
     await rotate();
     await phone.run('location.hash="/home"');
-    await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'state after gateway recovery');
+    await lockEnabled(phone, true, 'state after gateway recovery');
     await shows(phone, '车门已锁');
     assert.equal(count('control/submit'), 1, 'no automatic replay of a denied command');
   }

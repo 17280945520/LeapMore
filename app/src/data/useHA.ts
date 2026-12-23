@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { currentEntities, invalidateHAWork, testConnection } from './ha/client';
 import { projectActiveTrip } from './ha/liveTrip';
 import { historyKey, mergeSamples, syncHistory } from './ha/history';
-import { ArchiveError, archivePointer, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
+import { archiveReader, clearArchive } from './ha/archiveStore';
+import { ArchiveError, archiveVehicles, entityRegistry, syncArchive, vehicleLedger } from './ha/archive';
 import { haChargeSessions, haOlderChargeSessions, haTripHistory, ledgerKeys, readLedger, readSavedLedger, syncLedger } from './ha/ledger';
 import { periodStart, type RecordPeriod } from './recordPeriod';
 import { chargeWindowStart } from './tariff';
@@ -14,6 +15,7 @@ import { secureGet, secureRemove, secureSet } from '../platform/secure';
 import { NetworkError } from '../platform/network';
 import { deleteDataset, deleteDatasetsWithPrefix, readDataset } from './localDatabase';
 import { trackPrefix } from './ha/cacheKeys';
+import { resolveClearTarget, UnverifiedClearTarget } from './ha/clearTarget';
 import { useSetting } from './preferences';
 import type { HAConfig, Mapping, Sample, Token } from './ha/schema';
 import { shareExpired } from './backend/protocol';
@@ -184,7 +186,7 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
     queryFn: async () => (await readDataset<History>(historyKey(config!, vehicleId, vin))) ?? null,
   });
   const archiveOptions = (id: string) => ({
-    queryKey: ['ha', 'archive', querySource, id], meta: syncMeta,
+    queryKey: ['ha', 'archive', querySource, id, config?.localScope], meta: syncMeta,
     queryFn: ({ signal }: { signal: AbortSignal }) => syncArchive(config!, id, signal),
   });
   const archive = useQuery({
@@ -325,22 +327,25 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
     qc.removeQueries({ queryKey: ['ha', 'entity-registry'] });
     qc.removeQueries({ queryKey: ['ha', 'archive-vehicles'] });
   }
-  async function clearHistory() {
-    await qc.cancelQueries({ queryKey: ['ha'] });
-    if (config) {
-      await deleteDataset(historyKey(config, vehicleId));
-      const cacheVin = vin || cachedBinding?.vin;
-      if (cacheVin) await Promise.all([deleteDatasetsWithPrefix(trackPrefix(config, cacheVin)),
-        ...[historyKey(config, vehicleId, cacheVin), ...ledgerKeys(config, cacheVin)].map(deleteDataset)]);
-      const linkedId = archiveId || cachedBinding?.archiveId;
-      if (linkedId) {
-        const pointer = archivePointer(config, linkedId);
-        const archiveKey = await readDataset<string>(pointer);
-        if (archiveKey) await deleteDataset(archiveKey);
-        await deleteDataset(pointer);
-      }
+  function planClearHistory() {
+    if (!config) {
+      if (standalone) throw new UnverifiedClearTarget();
+      return;
     }
-    qc.removeQueries({ queryKey: ['ha'], predicate: q => q.queryKey[1] !== 'states' });
+    if (!config.localScope) throw new UnverifiedClearTarget();
+    const target = resolveClearTarget({
+      requestedVin: standalone ? selectedVin || vin : cloudVin, activeVin: vin || (standalone ? '' : cloudVin),
+      binding: cachedBinding, archives: archivesAvailable,
+    });
+    const keys = [historyKey(config, vehicleId, target.vin), ...ledgerKeys(config, target.vin)];
+    // An old unqualified "ha-local" key cannot be attributed to a single car.
+    if (!standalone) keys.push(historyKey(config, vehicleId));
+    return async () => {
+      await qc.cancelQueries({ queryKey: ['ha'] });
+      await Promise.all([deleteDatasetsWithPrefix(trackPrefix(config, target.vin)), ...keys.map(deleteDataset)]);
+      if (target.archiveId) await clearArchive(config, target.archiveId);
+      qc.removeQueries({ queryKey: ['ha'], predicate: q => q.queryKey[1] !== 'states' });
+    };
   }
   async function refresh() {
     if (suspended || !autoSync || backend && !active || recordsOnly && (!backend || !ref)) return [];
@@ -397,14 +402,14 @@ export function useHA({ backend, recordsOnly, reloadRecords, shareDeadline, vehi
       signal.throwIfAborted();
       config?.checkHistoryAccess?.();
       if (!data?.cursor) throw new ArchiveError('archive_unavailable');
-      return { data, vehicle: target.vehicle_id, migration: target.migration_status };
+      return { data: archiveReader(data, signal, config?.checkHistoryAccess), vehicle: target.vehicle_id, migration: target.migration_status };
     },
   } : undefined;
   return {
     querySource, historyIssue, historyChecking, autoRecovery, recheckHistory: (cars?: Vehicle[]) => recheck(config, cars),
     privacyUnavailable: !!backend && !location && [archives.error, archive.error, ledger.error]
       .some(error => error instanceof ArchiveError && error.code === 'unsupported'),
-    config, setConfig, settings, haAuthorized: !!settings && hasToken, ready, connected: active, hasToken: backend ? active : hasToken, connect, disconnect, clearHistory, refresh, vin, candidates, fields,
+    config, setConfig, settings, haAuthorized: !!settings && hasToken, ready, connected: active, hasToken: backend ? active : hasToken, connect, disconnect, planClearHistory, refresh, vin, candidates, fields,
     selectVehicle: (vin: string) => setSelectedCars(cars => ({ ...cars, [selectionKey]: vin })),
     frames, currentFrames: states.isError ? undefined : currentFrames, records, syncedTripCount: synced.trips.length, syncedChargeCount: synced.charges.length, currentReading, batteryTemperature, batteryEntity,
     rangePartial, rangeLoading, activeTrip, activeCharge, canEndTrip, endTrip, recordSyncing, ledgerSyncing: ledger.isFetching, identifying, tripUnavailable, chargeUnavailable,

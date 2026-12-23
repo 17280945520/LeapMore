@@ -50,18 +50,20 @@ export const nativeSettings = registerPlugin<{
 const trackFileName = /^leapmore-track-[0-9]{8}-[0-9]{6}\.(?:csv|png)$/;
 const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
 
-export async function saveRecordsCsv(name: string, text: string): Promise<boolean> {
+export async function saveRecordsCsv(name: string, text: string, signal?: AbortSignal): Promise<boolean> {
   if (!name.endsWith('.csv')) throw new Error('CSV 文件名无效');
-  return saveTextFile(name, text);
+  return saveTextFile(name, text, signal);
 }
 
-export async function saveTripImage(name: string, png: Blob): Promise<boolean> {
+export async function saveTripImage(name: string, png: Blob, signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
   if (!trackFileName.test(name) || !name.endsWith('.png') || png.type !== 'image/png' || png.size < 45) {
     throw new Error('行程图片名称或格式无效');
   }
   const header = new Uint8Array(await png.slice(0, pngHeader.length).arrayBuffer());
+  signal?.throwIfAborted();
   if (!pngHeader.every((v, i) => header[i] === v)) throw new Error('行程图片格式无效');
-  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, png);
+  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, png, signal);
   return download(name, png);
 }
 
@@ -132,22 +134,38 @@ export async function saveArchiveFile(name: string, file: Blob, signal: AbortSig
     throw new Error('档案文件无效');
   }
   signal.throwIfAborted();
-  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, file, signal);
+  if (nativeTripExport() || Capacitor.getPlatform() === 'openharmony' && harmonyArchiveCache()) {
+    return saveCachedFile('saveTripFile', name, file, signal);
+  }
+  // Old Harmony bridges expose saveText and may already have Filesystem.
   if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
     const text = await file.text();
     signal.throwIfAborted();
-    return saveTextFile(name, text);
+    return saveTextFile(name, text, signal);
   }
   return download(name, file);
 }
 
-export async function saveTextFile(name: string, text: string) {
+function harmonyArchiveCache() {
+  // Capacitor's JS proxy exposes a callable for every property, even missing
+  // methods. Check the native registration before opening any picker. A user
+  // cancellation or a failed copy must never result in a second prompt.
+  type Header = { name: string; methods: { name: string }[] };
+  const headers = (Capacitor as typeof Capacitor & { PluginHeaders?: Header[] }).PluginHeaders;
+  const has = (plugin: string, method: string) =>
+    headers?.find(h => h.name === plugin)?.methods.some(m => m.name === method);
+  return has('LeapSettings', 'saveTripFile') &&
+    ['writeFile', 'appendFile', 'deleteFile'].every(method => has('Filesystem', method));
+}
+
+export async function saveTextFile(name: string, text: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const track = name.startsWith('leapmore-track-');
   if (!/^[a-zA-Z0-9_-]+\.(?:csv|txt)$/.test(name) || typeof text !== 'string' || track && (!trackFileName.test(name) || !text)) {
     throw new Error('文件名或文本无效');
   }
   const plain = name.endsWith('.txt');
-  if (track && nativeTripExport()) return saveCachedFile('saveTripFile', name, new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  if (track && nativeTripExport()) return saveCachedFile('saveTripFile', name, new Blob([text], { type: 'text/csv;charset=utf-8' }), signal);
   if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LeapSettings')) {
     return (await (plain ? nativeSettings.saveText({ name, text }) : nativeSettings.saveCsv({ name, text }))).saved;
   }

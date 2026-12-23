@@ -19,7 +19,68 @@ html[data-theme="dark"] {
 }
 html[data-accent]:not([data-accent="blue"]) { --nav-active: var(--accent); }
 body { color: var(--text); }
-.app-screen { font-size: 14px; }
+.app-screen {
+  font-size: 14px;
+  --tab-wash:
+    radial-gradient(ellipse 76% 47% at 3% 9%, #e5edf7, transparent),
+    radial-gradient(ellipse 75% 51% at 105% 47%, #e5f1f2, transparent),
+    radial-gradient(ellipse 82% 48% at 5% 88%, #ebedf6, transparent 95%),
+    linear-gradient(155deg, #f1f5fa, #f5f6f8 46%, #eff4f6);
+  --tab-floor: #eff3f8;
+  --tab-glass: linear-gradient(134deg, #ffffff7a, #ffffff52 75%, #ffffff61);
+  --tab-shadow: inset 0 0 0 1px #ffffff80, inset 0 1px 0 #ffffff66, 0 2px 7px #273c5b0a;
+  --tab-filter: blur(16px) saturate(120%);
+}
+html[data-theme=dark] .app-screen {
+  --tab-wash:
+    radial-gradient(ellipse 82% 58% at 0 5%, #1d2937, transparent),
+    radial-gradient(ellipse 80% 64% at 100% 48%, #182a30, transparent), var(--night-floor);
+  --tab-floor: var(--night-floor);
+  --tab-glass: linear-gradient(134deg, #2d3946d6, #212b36bf 75%, #27313ad6);
+  --tab-filter: blur(20px) saturate(120%);
+  --tab-shadow: inset 0 0 0 1px #d4e8ff19, inset 0 1px 0 #ffffff0a, 0 2px 7px #0001;
+}
+/* Keep the stationary wash aligned across sticky headers and swipe previews. */
+.app-screen:is(.with-nav, [data-route=trips], [data-route=charges]),
+.app-screen:is([data-route=trips], [data-route=charges]).swipe-back-previewing > .app-view,
+.with-nav.tab-swipe-active > .app-view,
+.with-nav .appbar:is(.records-appbar, .root-heading),
+.app-screen .appbar.record-detail-header {
+  background: var(--tab-wash);
+  background-size: 100% var(--sh);
+}
+.with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe),
+.control-menu > .control-shortcuts,
+.app-scroll-content:has(> .record-detail .trip-map-layout) > .record-detail-header,
+.record-detail-content > .trip-map-panel,
+.location-page :is(.location-bar, .location-card),
+.record-detail .record-face {
+  background: var(--tab-glass);
+  box-shadow: var(--tab-shadow);
+  -webkit-backdrop-filter: var(--tab-filter);
+  backdrop-filter: var(--tab-filter);
+}
+/* Keep labels legible over both aerial imagery and bright map tiles. */
+.app-screen:where([data-route=trips], [data-route=charges]) {
+  --tab-glass: linear-gradient(135deg, #ffffffeb, #f9fbffdc);
+  --tab-filter: blur(18px) saturate(75%);
+  --text2: #495968;
+}
+html[data-theme=dark] .app-screen:where([data-route=trips], [data-route=charges]) {
+  --tab-glass: linear-gradient(135deg, #202a35ed, #17212ce3);
+  --text2: #c2ceda;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-theme] .app-screen {
+    --tab-glass: var(--card);
+    --tab-shadow: inset 0 0 0 1px var(--line-strong);
+    --tab-filter: none;
+  }
+}
+/* Without blur, map labels would show through the address and controls. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .location-page, .app-scroll-content:has(> .record-detail) { --tab-glass: var(--card); }
+}
 .app-screen .tabbar { left: 18px; right: 18px; }
 .app-screen .tabbar:not(.nav-glass) {
   --nav-glass: rgb(250 251 253 / 88%);
@@ -161,7 +222,7 @@ html[data-platform=android] .tabbar:not(.nav-glass) .tab svg { transition: none;
 .with-nav:not(.home-screen)::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;
   height: calc(90px + var(--nav-bottom));
-  background: linear-gradient(transparent, var(--bg) 29%);
+  background: linear-gradient(transparent, var(--tab-floor) 29%);
 }
 /* Leave some detail behind the rim for the displacement map to refract. */
 html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(> .tabbar[data-edge-refraction])::after {
@@ -177,6 +238,10 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 }
 .appbar > .iconbtn svg { width: 22px; height: 22px; }
 .appbar .sub { font-size: 12px; }
+.bluetooth-key-card .link, .bluetooth-key-warning-actions .link, .energy-source .link,
+.location-page .hint .link, .diagnostic-fold-body .link {
+  min-width: var(--tap-size); min-height: var(--tap-size); justify-content: center; vertical-align: middle;
+}
 .app-dialog .sheet { border-radius: 26px 26px 0 0; padding-inline: var(--page-side); scrollbar-width: none; }
 .app-dialog .sheet::-webkit-scrollbar { display: none; }
 .sheet-heading .iconbtn { background: var(--card-2); }
@@ -191,11 +256,10 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 .app-dialog .sheet .confirm-btns { gap: 12px; margin-top: 24px; }
 .app-dialog .sheet .confirm-btns .btn { min-height: 52px; padding: 10px 12px; border-radius: 16px; font-size: 16px; }
 .app-dialog .confirm-btns .btn.ghost { color: var(--text); background: var(--card-2); box-shadow: none; }
-.app-dialog .confirm-btns .btn.accent { flex: 1.5; color: var(--bg); background: var(--text); }
+.app-dialog .confirm-btns :is(.btn.accent,.btn.danger) { flex: 1.5; }
 @media (max-height: 600px) {
   .app-dialog .sheet .confirm-btns { margin-top: 14px; }
 }
-.btn.accent { box-shadow: none; }
 .btn, .link, .tap, .iconbtn { transition: transform 140ms var(--ease-out), opacity 140ms; }
 :is(.iconbtn,.link,.tap,.btn):not(:disabled):active { opacity: .74; transform: scale(.98); }
 :is(.app-dialog, .app-screen) :is(input:not([type="range"],[type="checkbox"],[type="color"],[type="file"]), textarea, select) { font-size: 16px; }
@@ -233,11 +297,13 @@ html[data-platform=android] .app-screen.with-nav:not([data-nav-concealed]):has(>
 .appearance-controls .appearance-sheet { padding: 19px var(--page-side); box-shadow: none; }
 .appearance-panel-heading h2 { font-size: 21px; }
 .appearance-panel-heading .tiny { font-size: 13px; }
-.appearance-panel-heading .iconbtn { background: var(--card-2); }
+.appearance-panel-heading .iconbtn { width: var(--tap-size); height: var(--tap-size); background: var(--card-2); }
 .appearance-sheet .c3d-sec { margin-top: 17px; }
 .appearance-sheet .c3d-sec-h { font-size: 15px; }
-.appearance-sheet .seg button { min-height: 38px; font-size: clamp(12px, 3.6vw, 14px); font-weight: 500; }
-.appearance-sheet .swatches { gap: 3px 6px; }
+.appearance-controls .c3d-actions button.c3d-chip { min-height: var(--tap-size); }
+.appearance-sheet .seg button { min-height: var(--tap-size); font-size: clamp(12px, 3.6vw, 14px); font-weight: 500; }
+.appearance-sheet .swatches { grid-template-columns: repeat(auto-fit, minmax(max(var(--tap-size), 14%), 1fr)); gap: 3px 6px; }
+.appearance-sheet .swatch { min-height: var(--tap-size); }
 .appearance-sheet .swatch i { width: min(34px, 8.8vw); height: min(34px, 8.8vw); border-radius: 11px; }
 .swatch[aria-pressed=true] span { background: var(--accent); color: var(--on-accent); border: 1px solid var(--card); }
 .c3d-stage img.static3d.contain[data-landscape] { object-fit: cover; padding: 0; object-position: center 92%; }

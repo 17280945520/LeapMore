@@ -266,14 +266,19 @@ try {
   const checkHomeTools = () => until(`(() => {
     const tools = [...document.querySelectorAll('.app-view .home-entries .entry')];
     const cards = document.querySelector('.app-view .home-cards .grid2')?.getBoundingClientRect();
-    return cards && tools.map(item => item.textContent).join() === '充电,胎压,控制' && tools.every(item => {
+    const pressure = document.querySelector('.app-view .hero-tire');
+    const tire = pressure?.getBoundingClientRect();
+    return cards && tire?.height >= 44 && tire.width >= 44 && /bar/.test(pressure.textContent) &&
+      pressure.contains(document.elementFromPoint(tire.x + tire.width / 2, tire.y + tire.height / 2)) &&
+      tools.map(item => item.textContent).join() === '充电管理,车辆控制' && tools.every(item => {
       const box = item.getBoundingClientRect();
       const label = item.querySelector('.entry-title').getBoundingClientRect();
       return box.height >= 44 && box.top >= cards.bottom - 1 && label.bottom < innerHeight - 64 &&
         item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     });
   })()`);
-  await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
+  const readyHome = () => until(`!!document.querySelector('.hero-tire') && !!document.querySelector('button[aria-label="刷新车况"]:enabled')`);
+  await route('/home'); await readyHome();
   assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
   await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.visible === true');
   await checkHomeTools();
@@ -428,8 +433,8 @@ try {
   assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot")'), false, 'Cold entry does not preview a different page');
   await touch('touchEnd');
   await until('location.hash === ' + JSON.stringify(buttonDestination));
-  await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
-  await b.run('window.holdTripQuery = true'); await b.click('.hero-tools [aria-label="刷新"]');
+  await route('/home'); await readyHome();
+  await b.run('window.holdTripQuery = true'); await b.click('button[aria-label="刷新车况"]');
   await until('typeof window.releaseTripQuery === "function"');
   await route('/charging'); await phase('idle');
   await capture('charging-idle');
@@ -465,8 +470,8 @@ try {
   assert.notEqual(updatedStamp,stamp);
   await route('/records'); await phase('recording');
   assert.equal(await b.run('document.querySelector(".manual-trip time").dateTime'),updatedStamp);
-  await route('/home'); await until(`!!document.querySelector('.hero-tools button[aria-label="刷新"]:not(:disabled)')`);
-  await b.click('.hero-tools [aria-label="刷新"]');
+  await route('/home'); await readyHome();
+  await b.click('button[aria-label="刷新车况"]');
   await route('/charging'); await b.reload(); await phase('recording');
   await until('document.querySelector(".charging-status")?.innerText.includes("74%")');
   await route('/vehicle-manage'); await until('document.querySelectorAll(".vcard").length === 2');
@@ -718,7 +723,7 @@ try {
   await until('recordingViews.at(-1)?.active === false');
   assert.equal(await b.run('recordingViews.at(-1).id'), androidView);
   await b.reload();
-  await until(`import('/src/data/localDatabase.ts').then(async db => (await db.readDataset('cloud-frames:' +
+  await until(`import('/src/data/cloud/frameStore.ts').then(async db => (await db.readCloudFrames('cloud-frames:' +
     sessionStorage.getItem('trip-fixture-account') + ':review-c10'))?.some(frame => frame.data.odometer === 5101))`);
   assert.equal(await b.run('tripCounts().web["review-c10"]'), webBeforeNative);
   await b.run('androidForeground()');
@@ -788,7 +793,10 @@ try {
       return [1,3,5].includes(i) ? [row, { at: row.at + 1, changed: [], data: {} }] : [row];
     });
     frames.push({...frames.at(-1),at:frames.at(-1).at + 60000});
-    await saveDataset('cloud-frames:' + sessionStorage.getItem('trip-fixture-account') + ':review-c10', frames);
+    const key = 'cloud-frames:' + sessionStorage.getItem('trip-fixture-account') + ':review-c10';
+    const { CloudFrameStore } = await import('/src/data/cloud/frameStore.ts');
+    await new CloudFrameStore(key).clear();
+    await saveDataset(key, frames);
   })()`);
   await route('/records?tab=trips'); await b.reload();
   await revealFixtureRecord();

@@ -4,10 +4,9 @@ import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
 import widgetPalette from '../../data/widgetPalette.json';
 import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
-import { Row, Section, Seg, Sheet, Switch, stamp, value } from '../../ui/components';
+import { Row, Section, Seg, Sheet, Switch, asset, clock, hasLocalCarAssets, stamp, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
 import { useModelContext } from '../context';
-import { ControlNotice } from './commands';
 import { useVehicleControls } from './controls';
 import { widgetBridge } from '../../platform/widgets';
 import type { WidgetControlRequest } from '../../platform/widgets';
@@ -16,15 +15,28 @@ import type { ControlSurface } from '../../platform/operationAuth';
 import { RemoteCommandError } from '../../data/cloud/remote';
 import { vehicleCredentialsRejected } from '../../data/cloud/LiveClient';
 import { SentryIndicator } from './Sentry';
-import { ChildPageLink } from '../../ui/pageNavigation';
+import { useOpenChildPage } from '../../ui/pageNavigation';
 import { SettingsPage } from '../settings/SettingsPage';
 import { DemoRoads } from './DemoRoads';
 import { AmapView, homeMapAnchor } from './AmapView';
 import { mapPoint } from './mapPoint';
-import { widgetMapSnapshot } from './widgetMap';
+import { widgetMapAnchor, widgetMapSnapshot } from './widgetMap';
 import { useAmapKey } from './AmapKey';
+import { isPressureReading, tireSummary } from '../../data/tirePressure';
+import { isReviewC10 } from '../appearance/c10Review';
+import { pressureBar } from './homeSummary';
+import type { WidgetSize } from './widgetLayout';
+import { canPreviewSizes, sizeCaption, useWidgetSizing, WidgetSizingPanel } from './WidgetSizing';
 
-type WidgetSize = 'small' | 'medium' | 'large';
+function widgetVehicleArt(model: ReturnType<typeof useModelContext>) {
+  if (!hasLocalCarAssets || model.expired || !model.vehicle) return;
+  if (model.simulated) {
+    if (model.vehicle.model === 'B10') return 'b10' as const;
+    if (model.vehicle.model === 'C10') return 'c10' as const;
+  }
+  if (model.mode === 'backend' && isReviewC10(__LEAPMORE_C10_REVIEW__, model.backendInfo, model.vehicle)) return 'c10' as const;
+}
+
 function useWidgetData() {
   const model = useModelContext();
   const commands = useVehicleControls();
@@ -36,11 +48,27 @@ function useWidgetData() {
     { id: 'lock', icon: commands.locked === false ? 'lock' : 'unlock', label: commands.locked === false ? '上锁' : '解锁', title: commands.lockTitle, invoke: commands.lock, enabled: !commands.reason('lock'), active: commands.locked === false },
     { id: 'climate', icon: 'fan', label: '空调', title: commands.climateTitle, invoke: commands.toggleClimate, enabled: !commands.reason('climate'), active: commands.climateOn },
     { id: 'trunk', icon: commands.trunk ? 'tailgateOpen' : 'tailgate', label: '后备箱', title: commands.trunkTitle, invoke: commands.toggleTrunk, enabled: !commands.reason('trunk'), active: commands.trunk === true },
-    { id: 'find', icon: 'find', label: '寻车', title: '鸣笛寻车', invoke: commands.find, enabled: !commands.reason('find'), active: false },
+    { id: 'find', icon: 'carHorn', label: '寻车', title: '鸣笛寻车', invoke: commands.find, enabled: !commands.reason('find'), active: false },
   ] as const;
   const rangeLabel = current.rangeLabel === '续航' ? '剩余续航' : current.rangeLabel;
   const power = current.charging === 'charging' && current.power !== null ? value(current.power, 1) + ' kW' : '';
-  return { model, current, commands, controls, range, state, rangeLabel, power };
+  const pressures = tireSummary(current.tires, model.tireRange);
+  const { electricRange, fuelRange } = current;
+  const details = {
+    ...(current.powertrain === 'reev' && electricRange != null && fuelRange != null &&
+      Number.isFinite(electricRange) && Number.isFinite(fuelRange) && electricRange >= 0 && fuelRange >= 0 && {
+      electricRange: value(electricRange) + ' km', fuelRange: value(fuelRange) + ' km',
+    }),
+    vehicleArt: model.showWidgetArt ? widgetVehicleArt(model) : undefined,
+    reportTime: model.simulated ? model.debug.updated ? clock(model.debug.updated) : '20:35' :
+      current.reportedAt ? stamp(current.reportedAt) : undefined,
+    tireBars: pressures.lowest === null ? undefined : Array.from({ length: 4 }, (_, index) => {
+      const reading = current.tires[index];
+      return pressureBar(isPressureReading(reading) ? reading : null);
+    }),
+    tireAlert: pressures.alert || undefined,
+  };
+  return { model, current, commands, controls, range, state, rangeLabel, power, details };
 }
 const widgetVehicle = (model: ReturnType<typeof useModelContext>) => model.live ? model.cloudKey : model.mode + ':' + model.vehicleId;
 const widgetDirectScope = (model: ReturnType<typeof useModelContext>) =>
@@ -51,7 +79,7 @@ function useSurfacePin(surface: ControlSurface, scope: string) {
 }
 
 export function PublishWidget() {
-  const { current, range, state, model, commands, controls, rangeLabel, power } = useWidgetData();
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
   const pin = useSurfacePin('widget', widgetDirectScope(model));
   const direct = !!model.vehicle?.vin && !!widgetDirectScope(model) && pin.data === true;
   const location = current.location;
@@ -73,6 +101,7 @@ export function PublishWidget() {
   const summary = model.vehicle && !model.expired ? {
     vehicle: widgetVehicle(model),
     vehicleName: model.name.trim() || '我的车辆',
+    ...details,
     // An unchanged report must not refresh the direct-control time limit.
     ...(Capacitor.getPlatform() === 'ios' && current.reportedAt && {
       reportPeriod: Math.floor(current.reportedAt / 300_000),
@@ -98,6 +127,9 @@ export function PublishWidget() {
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
   } : null;
   const serialized = JSON.stringify(summary);
+  // Keep the VIN out of the shared display cache. The iOS bridge stores only a digest.
+  const cacheScope = Capacitor.getPlatform() === 'ios' && model.live && summary && model.operationScope
+    ? JSON.stringify([model.mode, summary.vehicle, model.operationScope, current.powertrain]) : undefined;
   // During an iOS Keychain retry the shell is ready before the account is.
   // Only a confirmed sign-out, access loss or deselection should clear the car.
   const restoring = model.live && !model.expired && !model.client;
@@ -112,7 +144,7 @@ export function PublishWidget() {
     async function publish(attempt = 0) {
       window.clearTimeout(timer);
       const ticket = ++generation;
-      const ok = await (next ? widgetBridge.update(next) : widgetBridge.clear());
+      const ok = await (next ? widgetBridge.update(next, cacheScope) : widgetBridge.clear());
       if (ticket !== generation || !ios) return;
       window.dispatchEvent(new CustomEvent('leapmore-widget-written', { detail: ok }));
       if (!ok && attempt < 2) timer = window.setTimeout(() => void publish(attempt + 1), attempt ? 5000 : 1000);
@@ -128,12 +160,13 @@ export function PublishWidget() {
       stop();
       window.removeEventListener('leapmore-widget-resync', retry);
     };
-  }, [ready, serialized]);
+  }, [ready, serialized, cacheScope]);
   return null;
 }
 
 function WidgetSyncStatus() {
-  const { vehicle, expired } = useModelContext();
+  const { vehicle, expired, live, mode, current, scenario, refresh } = useModelContext();
+  const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const query = useQuery({
     queryKey: ['ios-widget-status'], queryFn: widgetBridge.status,
@@ -152,23 +185,48 @@ function WidgetSyncStatus() {
     window.addEventListener('leapmore-widget-written', written);
     return () => { window.clearTimeout(timer); window.removeEventListener('leapmore-widget-written', written); };
   }, [refetch]);
+  async function resync() {
+    setRefreshing(true);
+    try {
+      if (live && vehicle && !expired && data?.shared && data.extensionPresent &&
+          (current.range == null || current.soc == null || scenario === 'offline' || scenario === 'stale')) {
+        await refresh(true);
+      }
+      // Use the current subscriber, never a snapshot captured before the refresh.
+      window.dispatchEvent(new Event('leapmore-widget-resync'));
+      await refetch();
+    } finally { setRefreshing(false); }
+  }
+  const pending = data?.pendingSizes?.map(size => size === 'large' ? '大号' : size === 'medium' ? '中号' : '小号').join('、');
   const note = query.isError ? '无法读取小组件状态，请检查应用与扩展是否为同一版本。' :
     !data ? '正在检查小组件…' :
     !data.extensionPresent ? '此安装包缺少小组件扩展。重新签名时请保留扩展。' :
-    !data.shared ? '共享存储不可用。请先解锁手机。如仍无效，检查应用与扩展的 App Group 签名权限。' :
+    !data.shared ? '共享存储不可用。请解锁后重新同步。若仍失败，请确认重签时保留了扩展，主应用和扩展具有相同的 App Group 签名权限。' :
     failed ? '车况写入失败，请检查可用空间后重试。' :
     !vehicle || expired ? '恢复连接并选择车辆后即可同步。' :
     data.issue === 'empty' ? '等待应用同步本车车况。' :
     data.issue ? '共享数据不完整，请重新同步。' :
     data.configurationKnown && !data.configured ? '车况已写入，请将 LeapMore 车辆添加到桌面。' :
+    data.read && pending ? '部分尺寸已读取车况，等待' + pending + '小组件刷新。' :
     data.read ? '小组件已读取最近一次车况。' :
     '车况已写入，等待系统刷新卡片。若长时间未更新，请检查应用和扩展的 App Group 是否一致。';
+  const energyNote = !vehicle || expired || !data?.shared || !data.extensionPresent || data.issue || failed ? '' :
+    mode === 'ha' ? '当前为 HA 历史记录模式。请配对后端或登录零跑账号以获取实时车况。' :
+    data.rangeCached || data.socCached ? '本次车况缺少部分读数，小组件暂时显示同一车辆 15 分钟内的缓存。' :
+    data.rangeMissing && current.range == null ? '当前车况没有提供续航。请刷新首页车况或重新同步。' :
+    data.rangeMissing ? '首页已有续航，等待同步到桌面。' : '';
   return <Section title="小组件同步">
     <Row icon="clock" title="上次写入" right={stamp(data?.updatedAt)} />
     <p className="tiny muted" role="status">{note}</p>
-    <button type="button" className="btn secondary sm" disabled={query.isFetching}
-      onClick={() => { window.dispatchEvent(new Event('leapmore-widget-resync')); void refetch(); }}>重新同步小组件</button>
+    {energyNote && <p className="tiny muted">{energyNote}</p>}
+    <button type="button" className="btn secondary sm" disabled={query.isFetching || refreshing}
+      onClick={() => void resync()}>重新同步小组件</button>
   </Section>;
+}
+
+export function ShortcutControlSettings({ shortcutsTo }: { shortcutsTo?: string }) {
+  const scope = widgetDirectScope(useModelContext());
+  return <SurfaceControlSettings key={scope} surface="shortcut" scope={scope} shortcutsTo={shortcutsTo} />;
 }
 
 function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string; surface: ControlSurface; shortcutsTo?: string }) {
@@ -225,12 +283,12 @@ function SurfaceControlSettings({ scope, surface, shortcutsTo }: { scope: string
     isError || widget && support.isError ? '无法读取控车设置。' :
     widget && support.data === false ? '当前系统版本的桌面卡片会打开 App。' :
     widget ? '仅对本车的桌面小、中、大卡片生效。' :
-    ios ? '此设置同时用于本车的控制中心和快捷指令。' : '仅对本车的系统快捷设置磁贴生效。';
-  return <Section title={widget ? '桌面控车' : shortcutTitle}>
+    ios ? '同时用于本车的控制中心和快捷指令。开启后仍需确认操作。' : '仅对本车的系统快捷设置磁贴生效。';
+  return <Section title={widget ? '桌面控车' : ios ? '控车验证' : shortcutTitle}>
     <Row list icon="doorLock" title={widget ? '免密码控车' : label} sub={detail}
       right={<Switch checked={enabled === true && supported} label={label}
         disabled={busy || !canEnable} action={() => { setNote(''); if (enabled) void change(false); else setEditing(true); }} />} />
-    {shortcutsTo && <Row list icon="gear" title={ios ? '添加控制到控制中心' : '配置快捷方式'} to={shortcutsTo} />}
+    {shortcutsTo && <Row list icon="gear" title="配置快捷方式" to={shortcutsTo} keepOrigin />}
     {!editing && note && <p className="tiny muted" role="status">{note}</p>}
     {editing && <Sheet title={'开启' + label} swipeToClose={!busy} close={() => {
       if (!busy) { setEditing(false); setPin(''); setNote(''); }
@@ -316,104 +374,150 @@ const widgetSteps = {
   ],
 };
 
-function WidgetLocation() {
+function WidgetLocation({ anchor }: { anchor: typeof homeMapAnchor }) {
   const model = useModelContext();
   const location = model.current.location;
   const point = location && location.coordinate !== 'unknown' ? mapPoint(location) : null;
   const demo = model.simulated && !!point;
   const updated = model.scenario === 'offline' ? '缓存位置' : model.scenario === 'stale' ? '数据过期' :
     demo ? '2 分钟前' : location?.at ? stamp(location.at) : '暂无定位';
-  return <ChildPageLink to="/location" className="widget-map" aria-label="查看车辆位置">
-    {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview /></div>}
-    {point && <span className="map-pin" style={demo ? { left: '55%', top: '38%' } : { left: homeMapAnchor.x * 100 + '%', top: homeMapAnchor.y * 100 + '%' }}>
+  return <div className="widget-map">
+    {demo ? <DemoRoads /> : point && <div className="home-mini-map"><AmapView lat={point.lat} lon={point.lon} height="100%" preview previewAnchor={anchor} /></div>}
+    {point && <span className="map-pin" style={{ left: anchor.x * 100 + '%', top: anchor.y * 100 + '%' }}>
       <Icon name="carFill" size={14} /></span>}
     <span className="widget-map-label"><b>{demo ? '世纪公园' : '车辆位置'}<Icon name="chevron" size={10} /></b><small>{updated}</small></span>
-  </ChildPageLink>;
+  </div>;
 }
 
 export function WidgetPreview() {
   const platform = Capacitor.getPlatform();
   const phone = platform === 'android' || (platform === 'web' && /Android/i.test(navigator.userAgent)) ? 'android' : 'ios';
-  const title = platform === 'ios' ? '桌面卡片与控制中心' : '桌面卡片与快捷方式';
+  const title = platform === 'ios' ? '桌面小组件' : '桌面卡片与快捷方式';
   const [size, setSize] = useState<WidgetSize>('medium');
-  const navigate = useNavigate();
+  const openChild = useOpenChildPage();
   const qc = useQueryClient();
   async function pin() {
-    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return navigate('/widgets/guide');
+    if (!await widgetBridge.pin(size, size === 'small' ? 2 : width)) return openChild('/widgets/guide');
     // Recheck placement after the system's confirmation sheet closes.
     window.setTimeout(() => void qc.invalidateQueries({ queryKey: ['large-widget-installed'] }), 4000);
   }
   const [width, setWidth] = useState<4 | 5>(4);
   const [params] = useSearchParams();
   const guide = useMatch('/widgets/guide');
-  const { current, range, state, model, commands, controls, rangeLabel, power } = useWidgetData();
-  const colors = Object.fromEntries(Object.entries(widgetPalette[model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
+  const { current, range, state, model, commands, controls, rangeLabel, power, details } = useWidgetData();
+  const sizing = useWidgetSizing(size, width, phone === 'android', !!guide);
+  const { lab, setLab, layout, small, large } = sizing;
+  const colors = Object.fromEntries(Object.entries(widgetPalette[lab?.theme ?? model.colorScheme]).map(([role, color]) => ['--widget-' + role, color]));
   const fromMine = params.get('from') === 'mine';
   const scope = widgetDirectScope(model);
-  if (guide) return <SettingsPage title="添加到桌面" parent={title} back="/widgets" className="widget-guide">
+  if (guide) return <SettingsPage title="添加到桌面" back="/widgets" className="widget-guide">
     <ol>{widgetSteps[phone].map(([title, text], index) =>
       <li key={title}><span>{index + 1}</span><div><b>{title}</b><p>{text}</p></div></li>)}</ol>
   </SettingsPage>;
   const columns = phone === 'android' ? width : 4;
-  const large = size === 'large';
+  const reev = (lab?.power ?? current.powertrain) === 'reev';
+  const sample = !!lab && lab.power !== current.powertrain;
+  const caption = sample ? reev ? 'CLTC' : '剩余续航' : rangeLabel;
+  const showMap = large && model.canSee('location');
+  const full = showMap && lab?.map !== 'side';
+  const compact = layout.tier === 0;
+  const mapHeight = sizing.height - layout.actionHeight - (compact ? 3 : 8);
+  const anchor = full ? {
+    x: sizing.width < 260 ? .78 : widgetMapAnchor.x,
+    // Center between the bottom of the car row and the top of the location label.
+    y: .5 + (compact ? 9 : 22) / mapHeight,
+  } : model.simulated ? { x: .55, y: .38 } : homeMapAnchor;
+  const { vehicleArt, reportTime, tireBars, tireAlert } = details;
+  const total = sample ? reev ? '782 km' : '341 km' : value(range) + ' km';
+  const electric = sample ? '362 km' : details.electricRange;
+  const gas = sample ? '420 km' : details.fuelRange;
+  const dual = !small && reev && !!electric && !!gas;
+  const narrow = sizing.width < 260;
+  const distance = (km: string) => <strong className="num">{km.replace(/ km$/, '')}<small> km</small></strong>;
   const soc = value(current.soc) + (current.soc === null ? '' : '%');
-  const fuel = value(current.fuel) + (current.fuel === null ? '' : '%');
+  const fuel = sample ? '38%' : value(current.fuel) + (current.fuel === null ? '' : '%');
   const available = !model.expired && model.scenario !== 'offline' && model.scenario !== 'stale';
-  return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} parent={fromMine ? '我的' : '首页'} className="widget-page">
-    <ControlNotice />
+  return <SettingsPage title={title} back={fromMine ? '/mine' : '/home'} className="widget-page">
     <figure className="widget-desktop" data-phone={phone} data-columns={size === 'small' ? 2 : columns}>
-      <section className={'widget widget-' + size} style={colors as CSSProperties} aria-label="桌面预览">
-        <header className="widget-head">
-          <div className="widget-vehicle"><b>{model.name}</b></div>
-          <div className="widget-state" data-stale={!available || undefined}>
-            {commands.sentryActive && <SentryIndicator />}<span>{state}</span>
-          </div>
-        </header>
-        <div className="widget-main">
-          <div className="widget-range">
-            <div className="widget-stat"><span>{rangeLabel}</span><strong className="num">{value(range)}<small> km</small></strong></div>
-            <div className="widget-telemetry">
-              <div className="widget-levels">
-                <span className="widget-energy widget-level battery" aria-label={'电量 ' + soc}>
-                  <i><i style={{ width: Math.max(0, Math.min(100, current.soc ?? 0)) + '%' }} /></i><b>{soc}</b>
-                </span>
-                {large && current.powertrain === 'reev' && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
-                  <Icon name="fuel" size={16} /><b>{fuel}</b></span>}
-              </div>
-              <span className="widget-charge-state" data-status={current.charging}>
-                {size !== 'small' && <Icon name={current.charging === 'charging' ? 'bolt' : 'plug'} size={13} />}
-                {power || commands.chargeLabel}
-              </span>
+      <div className="widget-space" ref={sizing.container}>
+      <div className="widget-frame" style={sizing.frame}>
+      <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
+        data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">
+        <div className="widget-overview" data-full={full || undefined} data-narrow={narrow || undefined}>
+          <header className="widget-head">
+            <div className="widget-vehicle"><b>{sample ? reev ? '增程示例' : '纯电示例' : model.name}</b></div>
+            <div className="widget-state" data-stale={!available || undefined}>
+              {commands.sentryActive && <SentryIndicator />}
+              {(!small || !commands.sentryActive || state !== '已驻车') && <span className="widget-condition">{state}</span>}
+              {!small && !layout.tight && !(layout.tier === 0 && commands.sentryActive) && reportTime &&
+                <time aria-label={'车况上报时间 ' + reportTime}>{reportTime}{layout.tier !== 0 && ' 更新'}</time>}
             </div>
+          </header>
+          <div className="widget-main">
+            <div className="widget-range" data-dual={dual || undefined}>
+              <div className="widget-stat">
+                <span className="sr-only">{caption}</span>
+                {!small && (!reev || dual) && <Icon name="bolt" size={17} />}
+                {distance(dual ? electric : total)}
+                {!small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
+                {dual && <div className="widget-gas" aria-label={'燃油续航 ' + gas}>
+                  <Icon name="drop" size={16} />{distance(gas)}
+                </div>}
+              </div>
+              <div className="widget-telemetry">
+                {small && <b className="widget-energy" aria-label={'电量 ' + soc}>{soc}</b>}
+                {dual && <span>{caption === '剩余续航' ? '总' : caption} {total}</span>}
+                {!dual && caption !== '剩余续航' && !small && <span>{caption}</span>}
+                {large && reev && <span className="widget-level fuel" aria-label={'油量 ' + fuel}>
+                  <Icon name="fuel" size={12} />{fuel}</span>}
+                <span className="widget-charge-state" data-status={current.charging}>{power || commands.chargeLabel}</span>
+              </div>
+            </div>
+            {vehicleArt && <img alt="" className="widget-car" src={asset(vehicleArt === 'c10' ? 'c10-widget.png' : 'b10.png')} />}
           </div>
-          {large && model.canSee('location') && <WidgetLocation />}
+          {large && <div className="widget-details">
+            <div className="widget-readings">
+              {tireBars && <div className="widget-pressures" data-alert={tireAlert}>
+                <div>{tireAlert ? '胎压异常' : '胎压'} <small>bar</small></div>
+                {['左前', '右前', '左后', '右后'].map((position, i) =>
+                  <span key={position}>{position}<b>{tireBars[i]}</b></span>)}
+              </div>}
+              <dl className="widget-metrics">
+                <div><dt>车门</dt><dd>{commands.locked === null ? '—' : commands.locked ? '已锁' : '未锁'}</dd></div>
+                <div><dt>车内温度</dt><dd>{current.inside ?? '—'} <small>°C</small></dd></div>
+                {model.canSee('mileage') && <div><dt>总里程</dt><dd>
+                  {current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—'} <small>km</small>
+                </dd></div>}
+              </dl>
+            </div>
+            {showMap && <WidgetLocation anchor={anchor} />}
+          </div>}
         </div>
-        {large && <dl className="widget-metrics">
-          <div><dt>车门</dt><dd>{commands.locked === null ? '—' : commands.locked ? '已锁' : '未锁'}</dd></div>
-          <div><dt>车内温度</dt><dd>{current.inside ?? '—'} <small>°C</small></dd></div>
-          {model.canSee('mileage') && <div><dt>总里程</dt><dd>
-            {current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—'} <small>km</small>
-          </dd></div>}
-        </dl>}
-        <div className="widget-actions" role="group" aria-label="快捷控车">{(size === 'small' ? controls.slice(0, 2) : controls).map(c =>
-          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled={!c.enabled} onClick={c.invoke} aria-label={c.title}>
-            <Icon name={c.icon} size={18} /><span>{c.label}</span></button>)}</div>
+        <div className="widget-actions" role="group" aria-label="快捷控车">{(small ? controls.slice(0, 2) : controls).map(c =>
+          <button key={c.id} className={'widget-action' + (c.active ? ' on' : '')} disabled data-unavailable={!c.enabled || undefined} aria-label={c.title}>
+            <i><Icon name={c.icon} size={layout.icon} /></i><span>{c.label}</span></button>)}</div>
       </section>
-      <figcaption>LeapMore</figcaption>
+      </div></div>
+      <figcaption>{lab ? sizeCaption(sizing) : 'LeapMore'}</figcaption>
     </figure>
     <div className="widget-picker" role="group" aria-label="卡片尺寸">
       {([['small','小号','2×2'], ['medium','中号',columns + '×2'], ['large','大号',columns + '×4']] as const).map(([id, label, dimensions]) =>
-        <button type="button" key={id} aria-pressed={size === id} onClick={() => setSize(id)}>{label}<small>{dimensions}</small></button>)}
+        <button type="button" key={id} aria-pressed={size === id} onClick={() => {
+          if (lab && size !== id) setLab({ ...lab, width: id === 'small' ? 158 : 320, height: id === 'large' ? 320 : 150 });
+          setSize(id);
+        }}>{label}<small>{dimensions}</small></button>)}
     </div>
     {phone === 'android' && size !== 'small' && <div className="widget-columns">桌面宽度
       <Seg current={width} options={[[4, '4 列'], [5, '5 列']]} choose={setWidth} label="桌面宽度" /></div>}
+    {widgetVehicleArt(model) && <Row list icon="car" title="显示车辆图片" sub="适用于本车所有尺寸的小组件"
+      right={<Switch checked={model.showWidgetArt} label="显示车辆图片" action={() => model.setShowWidgetArt(!model.showWidgetArt)} />} />}
+    {canPreviewSizes && <WidgetSizingPanel showMap={showMap} sizing={sizing} theme={model.colorScheme} reev={current.powertrain === 'reev'} />}
     {platform === 'android' && <button type="button" className="btn accent widget-pin" onClick={pin}>
       添加 {size === 'small' ? '2×2' : columns + (large ? '×4' : '×2')} 到桌面
     </button>}
     {platform === 'ios' && <WidgetSyncStatus />}
     <SurfaceControlSettings key={'widget:' + scope} surface="widget" scope={scope} />
-    {(platform === 'ios' || platform === 'android') &&
-      <SurfaceControlSettings key={'shortcut:' + scope} surface="shortcut" scope={scope} shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
+    {platform === 'android' && <ShortcutControlSettings shortcutsTo={'/quick-controls?from=widgets' + (fromMine ? '&entry=mine' : '')} />}
     <Row list icon="layout" title={platform === 'android' ? '手动添加指南' : '添加到桌面'} to="/widgets/guide" keepOrigin />
   </SettingsPage>;
 }

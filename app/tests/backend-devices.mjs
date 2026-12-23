@@ -3,7 +3,7 @@
 // login and an independent record-only grant for the same car.
 import assert from 'node:assert/strict';
 import { browser } from './cdp.mjs';
-import { checkHybrid, input, openPhoneRecords, pressButton, shows, until } from './backend-integration.mjs';
+import { checkHybrid, input, lockEnabled, openPhoneRecords, pressButton, shows, until } from './backend-integration.mjs';
 
 export async function checkDevices({ primary, base, origin, admin }) {
   const endpoint = process.env.LEAPMORE_SECOND_CDP_ORIGIN;
@@ -42,6 +42,7 @@ export async function checkDevices({ primary, base, origin, admin }) {
     assert.equal(await second.run(sessionPresent), false);
     assert.equal(await second.run('import("/src/platform/secure.ts").then(async m=>Boolean(await m.secureGet("leapmore-backend")))'), false);
     await openPhoneRecords(second, origin, 'TEST0000000000002');
+    await pressButton(second, 'Docker');
     await input(second, '#backend-address', base);
     await input(second, '#backend-code', code);
     await checkHybrid(second, operations, 'hybrid');
@@ -66,14 +67,13 @@ export async function checkDevices({ primary, base, origin, admin }) {
     await shows(second, '55%');
     assert.equal(await second.run(sessionPresent), true);
     assert.equal(await second.run('JSON.parse(localStorage.getItem("leapmore.mode"))'), 'cloud');
-    assert.ok(operations.every(op => ['vehicles','pair'].includes(op) || op.startsWith('history/')));
+    assert.ok(operations.every(op => ['info', 'vehicles','pair'].includes(op) || op.startsWith('history/')), '仅允许配对、版本信息、已授权的只读操作及历史同步');
     assert.equal(operations.filter(op => op === 'pair').length, 1);
     assert.deepEqual(second.errors, []);
 
     await primary.reload();
-    await shows(primary, '后端接收');
+    await lockEnabled(primary, true, 'other phone retains control');
     await shows(primary, '70%');
-    await until(primary, '!!document.querySelector(".lock-state:not([disabled])")', 'other phone retains control');
     assert.equal(await primary.run(sessionPresent), false);
     const remaining = await manage('status');
     assert.ok(remaining.signed_in);

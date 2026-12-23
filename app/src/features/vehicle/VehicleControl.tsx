@@ -124,14 +124,12 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
     const enabled = bluetooth.demo ? readSetting<{ enabled?: boolean }>('demo-bluetooth-key:' + scope, {}).enabled ?? true
       : bluetooth.keyConfig?.enabled;
     const keyStatus = bluetooth.backend && !bluetooth.delegated ? '查看状态' : bluetooth.keyConfig?.paused ? '已暂停' : enabled == null ? bluetooth.keyLive ? '读取中' : '不可用' :
-      !enabled ? '已关闭' : bluetooth.keySession ? '已连接' : bluetooth.keyConfig?.pending ? '已开启 · 待连接' : '已开启';
+      !enabled ? '已关闭' : bluetooth.keyConfig?.configurationPending ? '设置待确认' :
+      bluetooth.keySession ? '已连接' : bluetooth.keyConfig?.pending ? '已开启 · 待连接' : '已开启';
     return <Sheet key="menu" title="车辆控制" showClose close={close} className="control-menu">
       <ControlNotice />
-      <VehicleShortcuts compact />
       <SentryControl compact />
       <div className="control-menu-list">
-        {m.cabin.action(120) && <button type="button" disabled={!!cmd.reason('find')} onClick={cmd.find}>
-          鸣笛寻车<Icon name="chevron" size={16} /></button>}
         <button type="button" aria-label="蓝牙钥匙" onClick={() => setPanel('key')}>
           蓝牙钥匙<small>{keyStatus}</small><Icon name="chevron" size={16} /></button>
         {bluetooth.demo && <button type="button" aria-label="中控手机遥控器" onClick={() => setPanel('handset')}>
@@ -140,7 +138,10 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
           一键备车<small>{saved.presets.length} 个预设</small><Icon name="chevron" size={16} /></button>}
         {m.cabin.action(361) && <button type="button" aria-label="预约备车" disabled={!!scheduleBlock} onClick={() => showSchedules(true)}>
           预约备车<small>{scheduleBlock?.[0] ?? (count == null ? '' : count ? count + ' 条已开启' : '未开启')}</small><Icon name="chevron" size={16} /></button>}
+        {m.cabin.action(120) && <button type="button" disabled={!!cmd.reason('find')} onClick={cmd.find}>
+          鸣笛寻车<Icon name="chevron" size={16} /></button>}
       </div>
+      <VehicleShortcuts compact />
     </Sheet>;
   }
   return <div className="page no-nav vehicle-controls">

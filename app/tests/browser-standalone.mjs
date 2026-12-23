@@ -1,6 +1,5 @@
 // End-to-end check against the real Python service. Only a new, loopback, simulation instance is used.
 import assert from 'node:assert/strict';
-import md5 from 'blueimp-md5';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -10,9 +9,11 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { browser, wait } from './cdp.mjs';
 import { verifyHistory, checkBackendSession, capture, input, pressButton, shows, showsSeedTrip, until, openPhoneRecords, checkHybrid,
-  disconnectRecords } from './backend-integration.mjs';
+  disconnectRecords, homeReady, homeLock, homeRefresh, lockEnabled, checkVehicleClocks } from './backend-integration.mjs';
 
 const packaged = process.argv.includes('--packaged');
+const harmony = process.argv.includes('--bridge=openharmony');
+if (harmony) assert.ok(packaged);
 const studioDirect = process.argv.includes('--studio-direct');
 if (studioDirect) {
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LEAPMORE_CDP_ORIGIN ?? ''), 'Use a private loopback CDP profile');
@@ -55,12 +56,7 @@ async function stop() {
   child = null;
 }
 const press = text => pressButton(phone, text);
-async function localHistory() {
-  await phone.run('location.hash="/records-source"');
-  await shows(phone, '本机历史迁移');
-  await phone.run('[...document.querySelectorAll("button.row")].find(b=>b.innerText.includes("本机历史迁移")).click()');
-}
-async function startTransfer() {
+async function saveManualFee() {
   await until(phone, '!!document.querySelector(".trip-row")', 'charge row');
   await phone.click('.trip-row');
   await until(phone, '!!document.querySelector("[aria-label=修改本次电费]:not([disabled])")', 'charge editor');
@@ -68,48 +64,15 @@ async function startTransfer() {
   await input(phone, '[aria-label=本次实付金额]', '23.45');
   await press('保存');
   await shows(phone, '23.45');
-  await localHistory();
-  await shows(phone, '可复制 1 段行程和 1 次充电');
-  await capture(phone, 'history-prepare');
-  await press('生成迁移码');
-  await shows(phone, '记下这组一次性迁移码');
-  const code = await phone.run('document.querySelector("[aria-label=本机迁移码]").textContent.replace(" ","")');
-  assert.ok(/^\d{8}$/.test(code));
-  await press('完成');
-  return code;
 }
-async function receiveTransfer(code) {
-  const inputCode = async text => {
-    await input(phone, '[aria-label=输入本机迁移码]', text);
-    await press('接收并合并');
-  };
-  await phone.run('location.hash="/records?tab=charges"');
-  await shows(phone, '充电');
-  assert.equal(await phone.run('document.body.innerText.includes("23.45")'), false);
-  await localHistory();
-  await press('接收历史');
-  const matching = () => phone.run(`(async () => {
-    const {secureGet} = await import('/src/platform/secure.ts');
-    const ticket = await secureGet('history-transfer:${md5("TEST0000000000002")}');
-    return !!ticket && ticket.code===${JSON.stringify(code)} && !!await (await import('/src/data/localDatabase.ts')).readDataset('moving-history:'+ticket.token);
-  })()`);
-  assert.ok(await matching(), 'pending transfer survived sign out and process restart');
-  await inputCode(code === '00000000' ? '11111111' : '00000000');
-  await shows(phone, '无法接收');
-  assert.ok(await matching(), 'valid ticket after a mistyped code');
-  await inputCode(code);
-  await until(phone, '!document.querySelector("dialog[open]") || document.body.innerText.includes("无法接收")', 'transfer result');
-  assert.equal(await phone.run('document.body.innerText.includes("无法接收")'), false, 'accepted transfer');
-  assert.equal(await matching(), false, 'consumed transfer');
+async function verifyVehicleHistory() {
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, '23.45');
-  await shows(phone, '已迁入');
-  await capture(phone, 'history-received');
-  await localHistory();
-  await press('接收历史');
-  await inputCode(code);
-  await shows(phone, '无法接收');
-  await press('取消');
+  await shows(phone, '本机历史');
+  await capture(phone, 'history-restored');
+  await phone.run('location.hash="/data-management"');
+  await shows(phone, '导出本机记录 CSV');
+  assert.equal(await phone.run('!!document.querySelector("[aria-label=合并本机历史]")'),false);
   await phone.run('location.hash="/backend?use=records"');
   await shows(phone, '保留手机登录');
 }
@@ -124,7 +87,7 @@ async function adminRecovery() {
     if (!backup) await wait(50);
   }
   assert.ok(backup);
-  await admin.click('details summary');
+  await admin.click('details:has(#restore-file) > summary');
   const {root} = await admin.send('DOM.getDocument');
   const {nodeId} = await admin.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#restore-file'});
   await admin.send('DOM.setFileInputFiles', {nodeId, files:[join(dir, backup)]});
@@ -132,7 +95,22 @@ async function adminRecovery() {
   await shows(admin, '当前实例未切换');
   assert.ok(await admin.run('/^[a-f0-9]{24}$/.test(document.querySelector("#restore-id").value)'));
   assert.ok(await admin.run('!document.querySelector("#restore-file").files.length'));
-  await admin.click('details summary');
+  await admin.click('details:has(#restore-file) > summary');
+}
+async function toggleSecondRecorder(enabled) {
+  await admin.run(`(() => {
+    const form = document.querySelectorAll('#vehicles form')[1];
+    const record = form.querySelector('input[name=record]');
+    record.click();
+    if (!record.matches('[role=switch]')) form.querySelector('button').click();
+  })()`);
+  const state = enabled ? '已开启' : '已关闭';
+  await until(admin, `(() => {
+    const [first, second] = document.querySelectorAll('#vehicles form input[name=record]');
+    const saved = second?.matches('[role=switch]') ? document.querySelector('#notice').textContent.includes('后台记录${state}') :
+      document.body.innerText.includes('后台采集${state}') || document.body.innerText.includes('已更新后台记录设置');
+    return saved && first.checked && second.checked === ${enabled};
+  })()`, 'second car recording saved independently');
 }
 async function checkFullDefaults() {
   assert.ok(await admin.run(`!!document.querySelector('#scopes input[type=checkbox]:not([value]):checked:disabled') &&
@@ -141,7 +119,7 @@ async function checkFullDefaults() {
     'a new full invitation for supported C10s includes all available scopes');
 }
 async function editAccess(scope, enabled) {
-  const labels = { control: '车辆控制', location: '车辆定位', media: '车图和媒体' };
+  const labels = { control: '远程控车', location: '位置与轨迹', media: '车图与媒体' };
   const selector = (suffix, allowed) => '#devices .device-access button[data-scope="' + scope +
     '"][aria-label*="尾号 ' + suffix + '"][aria-label*="' + (allowed ? '收回' : '开启') + '"]';
   await admin.click(selector('0002', !enabled));
@@ -166,7 +144,7 @@ async function checkHistoryGrant(location) {
 }
 async function checkDisplay(location, media) {
   await phone.run('location.hash="/home"');
-  await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'control retained');
+  await lockEnabled(phone, true, 'control retained');
   if (location) await until(phone, '!!document.querySelector(".home-map-link .map-pin")', 'location on map');
   else {
     await shows(phone, '车辆定位未授权');
@@ -209,6 +187,7 @@ async function run() {
   const studio = studioDirect && await (await import('./browser-studio-gateway.mjs')).studioGateway(phone, { origin, base, packaged });
   const fillPairing = async (value, records = false, reject = true) => {
     if (studio) return studio.fill(value, records, reject);
+    await press('Docker');
     await input(phone, '#backend-address', base);
     await input(phone, '#backend-code', value);
   };
@@ -233,7 +212,9 @@ async function run() {
     const params = JSON.parse(request.postData);
     controls.push({ kind: params.command?.kind || 'status', id: params.request_id });
   });
+  if (harmony) await (await import('./backend-native-lan.mjs')).installHarmonyServer(phone, base);
   await phone.navigate(origin + '/#/login');
+  if (harmony) assert.equal(await phone.run('window.CapacitorCustomPlatform?.name'), 'openharmony');
   await press('连接个人后端');
   await fillPairing(code);
   await press('验证并查看车辆');
@@ -252,20 +233,22 @@ async function run() {
   await phone.run('document.querySelectorAll(".vcard")[1].click()');
   await press('进入车辆');
   await press('稍后设置');
-  await shows(phone, '后端接收');
-  await until(phone, '!!document.querySelector(".lock-state:not([disabled])")', 'vehicle state');
+  await lockEnabled(phone, true, 'vehicle state');
   await checkBackendSession(phone, packaged);
   await capture(phone, 'paired');
-  await phone.run('location.hash="/backend"');
+  await checkVehicleClocks(phone);
+  const beforeSettings = fullOperations.length;
+  await phone.run('location.hash="/records-source"');
   await shows(phone, '后端记录 · 采集中');
+  assert.ok(fullOperations.slice(beforeSettings).includes('vehicles'), 'settings check the current vehicle list');
   await shows(phone, '最近有效采样');
   await capture(phone, 'recording-active');
   await phone.run('location.hash="/home"');
-  await shows(phone, '后端接收');
+  await homeReady(phone);
   await checkDisplay(true, true);
   assert.ok(fullOperations.includes('media/manifest'));
   if (studio) await studio.rejectedControl();
-  await phone.click('.lock-state');
+  await phone.click(homeLock);
   await input(phone, '[aria-label="零跑操作密码"]', '246810');
   await press('确认发送');
   await shows(phone, '车门未锁');
@@ -286,7 +269,7 @@ async function run() {
   await shows(phone, 'kWh');
   await until(phone, 'document.body.innerText.includes("AC") || document.body.innerText.includes("交流")', 'simulated AC session');
   await capture(phone, 'charges');
-  const transfer = packaged ? null : await startTransfer();
+  if (!packaged) await saveManualFee();
   await verifyHistory(phone, data, repository);
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, 'kWh');
@@ -297,8 +280,8 @@ async function run() {
     await shows(phone, 'kWh');
   }
   await phone.run('location.hash="/home"');
-  await shows(phone, '后端接收');
-  await phone.click('.hero-refresh');
+  await homeReady(phone);
+  await phone.click(homeRefresh);
   await shows(phone, '70%');
   assert.ok(!await phone.run('JSON.stringify(localStorage).includes(' + JSON.stringify(code) + ')'));
   await input(admin, '#admin', testAdmin);
@@ -335,10 +318,15 @@ async function run() {
   console.log('PASS paired device control, location and media edited independently, retained phone and other vehicle, no key enrollment');
   await admin.click('#devices button');
   await shows(admin, '设备授权已撤销');
-  await phone.click('.hero-refresh');
+  await phone.click(homeRefresh);
   await shows(phone, '本机授权已失效');
   assert.equal(await phone.run('document.body.innerText.includes("原因待确认")'), false);
   if (packaged) {
+    if (harmony) {
+      const bridge = await phone.run('window.testLANBridge()');
+      assert.ok(bridge.messages > 0);
+      assert.deepEqual([bridge.saves, bridge.files, bridge.rejected], [1, 0, 0]);
+    }
     assert.deepEqual(phone.errors, []);
     assert.deepEqual(admin.errors, []);
     assert.equal(controls.filter(row => row.kind !== 'status').length, expectedSubmits);
@@ -364,7 +352,7 @@ async function run() {
   await until(admin, '!!document.querySelector("#invitation").value', 'record-only code');
   const recordsCode = await admin.run('document.querySelector("#invitation").value');
   await admin.click('#lock');
-  await press('断开连接或切回手机直连');
+  await press('断开这部手机');
   await press('断开连接');
   await until(phone, '!!document.querySelector("#login-phone")', 'return to direct sign in');
   const operations = [];
@@ -373,8 +361,10 @@ async function run() {
       operations.push(event.request.url.slice((base + '/api/v1/').length));
   });
   await openPhoneRecords(phone, origin, 'TEST0000000000002');
-  await receiveTransfer(transfer);
-  console.log('PASS local history transfer via cold session, amount retained, wrong and replayed codes rejected');
+  if (!packaged) {
+    await verifyVehicleHistory();
+    console.log('PASS automatic same-VIN history after sign out, manual fee retained, no duplicate merge');
+  }
   await fillPairing(recordsCode, true);
   await checkHybrid(phone, operations, 'hybrid');
   if (studio) await studio.rotate(true);
@@ -387,9 +377,7 @@ async function run() {
 
   // Keep the first vehicle recording. This phone should see the second car is paused even
   // when the global service, phone control, and the existing history are all working.
-  await admin.run(`const second = document.querySelectorAll('#vehicles form')[1];
-    second.querySelector('[type=checkbox]').click(); second.querySelector('button').click()`);
-  await shows(admin, '已更新后台记录设置');
+  await toggleSecondRecorder(false);
   await admin.run(`document.querySelectorAll('#cars input')[1].click();
     if (!document.querySelector('#scopes [value=control]').checked) document.querySelector('#scopes [value=control]').click();
     document.querySelector('#history-purpose').click();`);
@@ -412,10 +400,20 @@ async function run() {
   operations.length = 0;
   await checkHybrid(phone, operations, 'hybrid-recording-off');
   await checkHistoryGrant(true);
-  await phone.run('location.hash="/backend?use=records"');
+  await phone.run('location.hash="/records-source"');
   await shows(phone, '后端记录 · 未开启');
   await shows(phone, '仍可同步已有记录');
   await capture(phone, 'recording-off');
+  await toggleSecondRecorder(true);
+  await phone.run('location.hash="/records"');
+  const refresh = '[data-pull-refresh][aria-label="刷新记录"]:enabled';
+  await until(phone, `!!document.querySelector('${refresh}')`, 'records ready');
+  const beforePull = operations.length;
+  await phone.click(refresh);
+  await until(phone, `!!document.querySelector('${refresh}')`, 'record pull completed');
+  assert.ok(operations.slice(beforePull).includes('vehicles'), 'record pull checks the recorder');
+  await phone.run('location.hash="/records-source"');
+  await until(phone, '/后端记录 · (采集中|等待采集)/.test(document.body.innerText)', 'recorder re-enabled without re-pairing');
   await disconnectRecords(phone, operations);
   if (studio) await studio.verify(expectedSubmits);
   console.log('PASS explicit history location without direct control rights, mandatory records code preserved and paused car still shows history');

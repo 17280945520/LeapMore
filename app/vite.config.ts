@@ -18,15 +18,20 @@ export default defineConfig(({ mode }) => {
       __LEAPMORE_COMMIT__: JSON.stringify(commit),
       __LEAPMORE_LOCAL_ASSETS__: JSON.stringify(env.LEAPMORE_LOCAL_CAR_ASSETS === '1'),
       __LEAPMORE_LOCAL_3D__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1'),
+      __LEAPMORE_C10_REVIEW__: JSON.stringify(env.LEAPMORE_LOCAL_3D_DEMO === '1' && env.LEAPMORE_LOCAL_CAR_ASSETS === '1'
+        ? env.LEAPMORE_C10_REVIEW_ORIGIN ?? '' : ''),
     },
     plugins: [react(), {
       name: 'leapmore-public-assets',
       apply: 'build',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'leapmore-build.json', source: JSON.stringify({ version, buildNumber }) });
+      },
       closeBundle() {
         const files = ['cabin', 'manifest.webmanifest', 'checkin-page.js', 'viewer/isolated.js', 'viewer/view.js', 'viewer/view.html',
           ...scenes.flatMap(id => ['viewer/hd-' + id + '.webp', 'viewer/thumb-' + id + '.webp']),
           ...['leaplink-icon.png', 'leaplink-icon-simple.png', 'leaplink-lockup.png', 'wechat-reward-qr.png'].map(name => 'assets/' + name)];
-        if (env.LEAPMORE_LOCAL_CAR_ASSETS === '1') files.push(...['b10', 'c10', 'hero-day', 'hero-night'].map(name => 'assets/' + name + '.png'));
+        if (env.LEAPMORE_LOCAL_CAR_ASSETS === '1') files.push(...['b10', 'c10', 'c10-widget', 'hero-day', 'hero-night'].map(name => 'assets/' + name + '.png'));
         if (env.LEAPMORE_LOCAL_3D_DEMO === '1') files.push('car3d-demo');
         for (const file of files) {
           const from = resolve(import.meta.dirname, 'public', file);

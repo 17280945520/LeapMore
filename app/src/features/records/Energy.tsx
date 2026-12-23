@@ -1,10 +1,10 @@
 import { MotionValue } from './MotionValue';
 import { MotionRefresh, useCardEntrance, useChartReveal } from './useChartReveal';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChildPageLink } from '../../ui/pageNavigation';
+import { MileageNotice } from './MileageNotice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useModelContext } from '../context';
+import { ModelSnapshot, useModelContext } from '../context';
 import { useSetting } from '../../data/preferences';
 import { haEnergy, haWeeklyEnergy } from '../../data/ha/ledger';
 import type { EnergyDay } from '../../data/types';
@@ -17,6 +17,7 @@ import { cloudDay } from '../../data/cloud/records';
 import { transientVehicleStateFailure } from '../../data/cloud/polling';
 import { AppBar, Seg, Sheet, value } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
+import { PullToRefresh } from '../../ui/PullToRefresh';
 import { cardGroupOptions, catalogOrder, energyCards, statTone, type EnergyCard as Card } from './energyCards';
 import { MetricCard, MiniPlot, PeriodMetric, StatIcon, statNumber, type Readings } from './PeriodMetric';
 import { ExpenseCard } from './Expenses';
@@ -24,6 +25,7 @@ import { DriveMap } from './DriveMap';
 import { CompositionRing, CompositionReadings, EnergyCompositionCard, useCloudComposition } from './EnergyComposition';
 import { Trend } from './Trend';
 import { useCardReorder } from './useCardReorder';
+import { refreshStatistics } from './refreshStatistics';
 
 const initialCards: Card[] = ['monthKm', 'weekKm', 'efficiency', 'rank', 'trend', 'totalDays', 'totalKm', 'totalKwh', 'breakdown', 'cost'];
 type SavedCards = string[] | { version?: number; cards: string[] };
@@ -41,7 +43,22 @@ function restoreCards(saved?: SavedCards): Card[] {
   }
   return [...new Set(migrated)];
 }
-export function EnergyPage({ active }: { active: boolean }) {
+// Keep chart selections when navigating away. A hidden page still receives
+// permission and account changes, but can skip unrelated telemetry frames.
+const RetainedEnergy = memo(function RetainedEnergy({ active, model }: {
+  active: boolean; model: ReturnType<typeof useModelContext>; scope: string;
+}) {
+  return <ModelSnapshot value={model}><EnergyPage active={active} /></ModelSnapshot>;
+}, (previous, next) => !previous.active && !next.active && previous.scope === next.scope);
+
+export function EnergySurface({ active, scope }: { active: boolean; scope: string }) {
+  const model = useModelContext();
+  const access = JSON.stringify([scope, model.ha.querySource, model.ha.config?.localScope, model.ha.vin,
+    model.ha.connected, model.ha.expired, model.ha.autoSync, model.usesHA, model.usesPhone]);
+  return <RetainedEnergy active={active} scope={access} model={model} />;
+}
+
+function EnergyPage({ active }: { active: boolean }) {
   const m = useModelContext();
   const qc = useQueryClient();
   const [search, setSearch] = useSearchParams();
@@ -165,10 +182,11 @@ export function EnergyPage({ active }: { active: boolean }) {
     setRefreshingStats(true);
     forceHaWeek.current = haWeekEnabled;
     try {
-      await qc.refetchQueries({ type: 'active', predicate: ({ queryKey: [source, kind, scope, vin, , localScope] }) => {
+      const notice = await refreshStatistics(qc, ([source, kind, scope, vin, , localScope]) => {
         if (source === 'cloud') return useCloud && scope === m.cloudKey && cloudEnergyQueries.has(String(kind));
         return source === 'ha' && (kind === 'energy' || kind === 'energy-week') && scope === m.ha.config?.url && vin === m.ha.vin && localScope === m.ha.config?.localScope;
-      } });
+      });
+      if (notice && page.current?.isConnected && !page.current.closest('[hidden]')) m.setToast(notice);
     } finally {
       forceHaWeek.current = false;
       setRefreshingStats(false);
@@ -247,13 +265,25 @@ export function EnergyPage({ active }: { active: boolean }) {
   const officialMileage = new Map([...(showMap ? earlierMileage.data ?? [] : []), ...(summary.data?.daily ?? [])]
     .map(row => [row.day, row.km]));
   const cloudDays = new Map(useCloud ? [...(previousMonth ? monthlyCloud.data ?? [] : []), ...(cloud.data ?? [])].map(row => [row.day, row]) : []);
+  const syncedSource = m.recordsViaBackend ? '后端统计' : 'HA 统计';
+  const fallbackSource = m.simulated ? '演示数据' : 'HA 采样';
   const end = Date.parse(today);
-  const rows: EnergyDay[] = Array.from({ length: dayCount }, (_, i) => {
+  const rows = Array.from({ length: dayCount }, (_, i) => {
     const day = new Date(end - (dayCount - 1 - i) * 86_400_000).toISOString().slice(0, 10);
     const cloudRow = cloudDays.get(day), ha = haDays.get(day), local = fallback.get(day), trip = tripTotals.byDay.get(day);
-    const km = cloudRow?.km ?? officialMileage.get(day) ?? ha?.km ?? local?.km ?? trip?.km ?? null;
+    const official = cloudRow?.km ?? officialMileage.get(day);
+    const [km, kmSource] = official != null ? [official, '车辆统计'] :
+      ha?.km != null ? [ha.km, syncedSource] :
+      local?.km != null ? [local.km, fallbackSource] :
+      trip?.km != null ? [trip.km, '已记录行程'] : [null, undefined];
     const kwh = m.live ? dailyReading(cloudRow, ha, local, trip, km) : ha?.kwh ?? local?.kwh ?? trip?.kwh ?? null;
-    return { day, km, kwh, efficiency: km !== null && km > 0 && kwh !== null ? 100 * kwh / km : null };
+    // dailyReading skips HA trip estimates and rejects incomplete trip totals in live mode.
+    const kwhSource = kwh == null ? undefined :
+      m.live && cloudRow?.kwh != null ? '车辆统计' :
+      ha?.kwh != null && !ha.estimatedFromTrips ? syncedSource :
+      !m.live && ha?.kwh != null ? 'HA 行程估算' :
+      local?.kwh != null ? fallbackSource : '已记录行程';
+    return { day, km, kmSource, kwh, kwhSource, efficiency: km !== null && km > 0 && kwh !== null ? 100 * kwh / km : null };
   });
   const periodRows = { day: rows.slice(-1), week: rows.slice(-energyWindow('week', today).days), month: rows.slice(-Number(today.slice(-2))) };
   // A partial trip sum can differ substantially from the first cloud/HA reading.
@@ -336,7 +366,10 @@ export function EnergyPage({ active }: { active: boolean }) {
       const km = info.metric === 'km', month = info.period === 'month';
       const officialTotal = month ? (km ? summary.data?.monthKm : monthKwh) : null;
       const loading = officialTotal == null && (km ? mileageLoading(days) : dailyLoading || (month && monthSplit.isLoading));
-      return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period}
+      const sources = new Set(days.map(row => km ? row.kmSource : row.kwhSource).filter(Boolean));
+      const source = officialTotal != null ? '车辆统计' :
+        sources.size > 1 ? '多来源汇总' : sources.values().next().value;
+      return <PeriodMetric label={info.label} icon={info.icon} metric={info.metric} period={info.period} source={source}
         wide={info.size === 'wide'} loading={loading} rows={days} hours={tripTotals.hours} officialTotal={officialTotal} />;
     }
     if (key === 'composition') return <EnergyCompositionCard active={active} today={today} haDays={history.data?.daily}
@@ -364,6 +397,8 @@ export function EnergyPage({ active }: { active: boolean }) {
         pending={m.tripsLoading || waitingForCharges} />;
     }
     if (key === 'efficiency') return <MetricCard icon={fuel ? 'fuel' : 'bolt'} label={labelFor(key)} pending={fuel ? fuelAverage.isLoading : dailyLoading}
+      note={fuel ? averageFuel == null ? '暂无数据' : m.simulated ? '演示数据' : m.mode === 'ha' ? 'HA 统计' : '车辆统计' :
+        dailyLoading ? undefined : eff == null ? '暂无数据' : paired.length + ' 天有数据'}
       reading={value(fuel ? averageFuel : eff, 1)} unit={fuel ? 'L/100km' : 'kWh/100km'}>
       {!fuel && !dailyLoading && <MiniPlot line points={periodRows.week.map(row => row.efficiency)} label="本周百公里能耗" />}
     </MetricCard>;
@@ -385,12 +420,12 @@ export function EnergyPage({ active }: { active: boolean }) {
   }
   return <div className="energy-screen" hidden={!active}><AppBar title="统计" className="root-heading" action={mileage ?
     <div className="stats-actions" role="group" aria-label="统计操作">
-      {!editing && (m.simulated || useCloud || m.ha.connected) && <button type="button" className="appbar-action icon-action" aria-label="刷新统计"
-        title="刷新统计" aria-busy={refreshingStats} disabled={refreshingStats} onClick={() => void refreshStats()}><Icon name="refresh" size={21} /></button>}
       <button type="button" className={'appbar-action ' + (editing ? 'finish-editing' : 'icon-action')} aria-label={editing ? '完成' : '编辑'}
         title={editing ? '完成' : '编辑'} onClick={toggleEditing}>{editing ? '完成' : <Icon name="statsEdit" size={22} />}</button>
     </div> : undefined} />
     <div className="page energy-page" ref={page}>{!mileage ? <MileageNotice /> : <>
+      <PullToRefresh enabled={active && !editing && !adding && (m.simulated || useCloud || m.ha.connected)}
+        refreshing={refreshingStats} onRefresh={refreshStats} label="刷新统计" />
       {editing && <div className="card-edit-toolbar"><span>长按卡片排序</span>
         <button type="button" aria-expanded={adding} aria-controls="energy-card-library"
           onClick={openLibrary}><Icon name="plus" size={17} />添加卡片</button></div>}
@@ -428,8 +463,4 @@ function RankBar({ percentile }: { percentile: string }) {
   return <div className="rank-progress" aria-label={'超过 ' + percentile + ' 的车主'}>
     <span data-grow="X" ref={reveal} style={{ width: Math.min(100, Math.max(0, parseFloat(percentile) || 0)) + '%' }} />
   </div>;
-}
-
-export function MileageNotice() {
-  return <div className="card grant-card"><div className="confirm-ic"><Icon name="chart" /></div><b>里程能耗未授权</b><ChildPageLink className="link" to="/vehicle-access">查看车辆授权</ChildPageLink></div>;
 }

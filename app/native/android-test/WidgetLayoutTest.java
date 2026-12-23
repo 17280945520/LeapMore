@@ -53,13 +53,19 @@ public class WidgetLayoutTest {
              "odometer":"12,345 km","simulated":true,"canLock":true,"canControl":true}
             """);
         data.put("colorScheme", theme).put("canLocate", canLocate);
-        if ("snapshot".equals(theme)) {
-            Bitmap bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+        boolean legacy = "snapshot".equals(theme);
+        if (legacy || "wide-snapshot".equals(theme)) {
+            Bitmap bitmap = Bitmap.createBitmap(legacy ? 256 : 320, legacy ? 256 : 252, Bitmap.Config.ARGB_8888);
             bitmap.eraseColor(0xff2875bb);
+            int x = legacy ? 128 : 237, y = legacy ? 128 : 151;
+            bitmap.setPixel(x, y, 0xffff00ff);
+            bitmap.setPixel(x + 6, y + 3, 0xffff8800); // A nearby landmark must stay fixed relative to the pin.
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, bytes);
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes);
             data.put("simulated", false).put("mapImage", android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP));
         }
+        if ("no-snapshot".equals(theme)) data.put("simulated", false);
+        if ("vehicle".equals(theme)) data.put("vehicleArt", "c10");
         RemoteViews remote = new LeapWidget.Card(context, data, true).render(size, false, width, height);
         View view = remote.apply(context, new FrameLayout(context));
         view.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
@@ -91,7 +97,7 @@ public class WidgetLayoutTest {
     @Test
     public void launcherSizesKeepRangeAndControlsVisible() throws Exception {
         for (String theme : new String[] {"light", "dark"}) {
-            for (int[] spec : new int[][] {{2, 156, 156}, {4, 322, 156}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
+            for (int[] spec : new int[][] {{2, 156, 156}, {4, 192, 105}, {4, 260, 120}, {4, 322, 156}, {4, 360, 160}, {4, 368, 156}, {6, 230, 230}, {6, 300, 240}, {6, 322, 330}, {6, 368, 330}}) {
                 View view = render(spec[0], spec[1], spec[2], theme, true);
                 assertNull(view.findViewById(R.id.widget_car));
                 TextView range = view.findViewById(R.id.widget_range);
@@ -102,11 +108,22 @@ public class WidgetLayoutTest {
                 if (spec[0] == 6) {
                     Rect map = bounds(view, R.id.widget_map);
                     Rect reading = bounds(view, R.id.widget_range);
-                    Rect battery = bounds(view, R.id.widget_battery);
+                    Rect battery = bounds(view, R.id.widget_soc);
                     Rect plug = bounds(view, R.id.widget_charge_side);
-                    assertTrue("map on the right", map.left >= reading.right);
-                    assertTrue("battery below range", battery.top >= reading.bottom);
-                    assertTrue("plug below battery", plug.top >= battery.bottom);
+                    assertEquals(bounds(view, R.id.widget_panel), map);
+                    assertEquals(0, map.left);
+                    assertEquals(view.getWidth(), map.right);
+                    assertEquals(bounds(view, R.id.widget_actions).top, map.bottom);
+                    Rect pin = bounds(view, R.id.widget_map_pin);
+                    assertEquals(.74f, pin.exactCenterX() / map.width(), .01f);
+                    assertEquals(.60f, pin.exactCenterY() / map.height(), .01f);
+                    assertTrue("location opens from pin area", bounds(view, R.id.widget_location).contains(pin));
+                    assertTrue("metrics clear the marker", bounds(view, R.id.widget_metrics).right <= pin.left);
+                    assertTrue("caption clears the marker", bounds(view, R.id.widget_place).top >= pin.bottom);
+                    assertTrue("battery beside range", battery.left >= reading.right && battery.top < reading.bottom
+                        && battery.bottom > reading.top);
+                    assertTrue("charging details below battery", plug.top >= battery.bottom);
+                    assertTrue("pin below reading", pin.top >= plug.bottom);
                     assertTrue("map visible", map.height() > dp(85));
                 }
                 ViewGroup controls = view.findViewById(R.id.widget_actions);
@@ -121,29 +138,61 @@ public class WidgetLayoutTest {
     }
 
     @Test
-    public void tallMediumUsesExtraSpaceForMetrics() throws Exception {
-        assertEquals(View.VISIBLE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+    public void onlyLargeCardsShowMetrics() throws Exception {
+        assertEquals(View.VISIBLE, render(6, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+        assertEquals(View.GONE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
         assertEquals(View.GONE, render(4, 368, 156, "light", true).findViewById(R.id.widget_metrics).getVisibility());
     }
 
     @Test
-    public void tallLauncherPlacesMapAcrossFullWidth() throws Exception {
-        View view = render(6, 368, 520, "light", true);
-        Rect map = bounds(view, R.id.widget_location);
-        assertTrue(map.top >= bounds(view, R.id.widget_range).bottom);
-        assertTrue(map.width() > dp(320));
-        assertTrue(map.height() > dp(160));
+    public void tallLauncherKeepsCarAboveFullMapPin() throws Exception {
+        View view = render(6, 368, 520, "vehicle", true);
+        Rect map = bounds(view, R.id.widget_map);
+        assertEquals(bounds(view, R.id.widget_panel), map);
+        assertTrue(map.height() > dp(400));
+        Rect car = bounds(view, R.id.widget_vehicle);
+        assertTrue(car.bottom < bounds(view, R.id.widget_map_pin).top);
+        assertEquals(bounds(render(4, 368, 168, "vehicle", true), R.id.widget_vehicle).left, car.left);
+        assertTrue(car.height() <= dp(82));
     }
 
     @Test
-    public void realMapUsesSnapshotWithoutDemoPin() throws Exception {
-        View view = render(6, 330, 280, "snapshot", true);
-        android.widget.ImageView roads = view.findViewById(R.id.widget_roads);
-        assertEquals(View.VISIBLE, roads.getVisibility());
-        assertTrue(roads.getDrawable() instanceof android.graphics.drawable.BitmapDrawable);
-        assertEquals(256, ((android.graphics.drawable.BitmapDrawable) roads.getDrawable()).getBitmap().getWidth());
-        assertEquals(View.GONE, view.findViewById(R.id.widget_map_pin).getVisibility());
-        assertEquals(View.GONE, render(6, 330, 280, "snapshot", false).findViewById(R.id.widget_map).getVisibility());
+    public void realAndLegacyMapsKeepMarkerAndLandmarkTogether() throws Exception {
+        for (String source : new String[] {"snapshot", "wide-snapshot"}) {
+            for (int height : new int[] {230, 320, 520}) {
+                View view = render(6, 330, height, source, true);
+                android.widget.ImageView roads = view.findViewById(R.id.widget_roads);
+                assertEquals(View.VISIBLE, roads.getVisibility());
+                assertEquals(View.GONE, view.findViewById(R.id.widget_map_pin).getVisibility());
+                assertEquals(View.GONE, view.findViewById(R.id.widget_demo_roads).getVisibility());
+                assertTrue(roads.getDrawable() instanceof android.graphics.drawable.BitmapDrawable);
+                Bitmap image = ((android.graphics.drawable.BitmapDrawable) roads.getDrawable()).getBitmap();
+                int w = image.getWidth(), h = image.getHeight();
+                assertEquals((float) roads.getWidth() / roads.getHeight(), (float) w / h, .025f);
+                int[] pixels = new int[w * h];
+                image.getPixels(pixels, 0, w, 0, 0, w, h);
+                int index = 0;
+                while (index < pixels.length && pixels[index] != 0xffff00ff) index++;
+                assertTrue("real marker retained", index < pixels.length);
+                int x = index % w, y = index / w;
+                assertEquals(.74f * w, x, 1f);
+                assertEquals(.60f * h, y, 1f);
+                assertEquals(0xffff8800, image.getPixel(x + 6, y + 3));
+            }
+            View revoked = render(6, 330, 280, source, false);
+            assertEquals(View.GONE, revoked.findViewById(R.id.widget_map).getVisibility());
+            assertEquals(View.GONE, revoked.findViewById(R.id.widget_location).getVisibility());
+            assertNull(revoked.findViewById(R.id.widget_roads));
+        }
+    }
+
+    @Test
+    public void unavailableMapKeepsLocationEntryWithoutDrawingDemoRoads() throws Exception {
+        View view = render(6, 330, 280, "no-snapshot", true);
+        assertEquals(View.VISIBLE, view.findViewById(R.id.widget_location).getVisibility());
+        assertEquals("在 App 中查看", ((TextView) view.findViewById(R.id.widget_place_description)).getText().toString());
+        assertNull(view.findViewById(R.id.widget_demo_roads));
+        assertNull(view.findViewById(R.id.widget_map_pin));
     }
 
     @Test

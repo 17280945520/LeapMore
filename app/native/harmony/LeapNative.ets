@@ -32,6 +32,7 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
+    this.registerMethod('saveTripFile', call => { this.saveArchive(call); });
     this.registerMethod('saveModelFile', call => { this.saveModelFile(call); });
     this.registerMethod('saveRewardImage', call => {
       this.saveDocument(call, 'LeapMore-微信赞赏码.png', () =>
@@ -41,7 +42,8 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('openRelease', call => {
       const address = call.getString('url');
       const isReleaseSite = /^https:\/\/(github\.com|gitcode\.com)\//.test(address);
-      if (!isReleaseSite && address !== 'https://leapmore.mirato66.cloud/' && address !== 'https://pan.quark.cn/s/9e6168a73f21' &&
+      const isInstaller = /^https:\/\/leapmore\.mirato66\.cloud\/downloads\/[a-z0-9][a-z0-9._%-]*\.hap\?v=[a-f0-9]{16}$/i.test(address);
+      if (!isReleaseSite && !isInstaller && address !== 'https://leapmore.mirato66.cloud/' && address !== 'https://pan.quark.cn/s/9e6168a73f21' &&
           address !== 'https://afdian.com/a/mirato' && address !== 'https://lbs.amap.com/' &&
           address !== 'https://console.amap.com/dev/key/app') {
         reject(call, '无效外部链接'); return;
@@ -157,6 +159,19 @@ export class LeapSettings extends CapacitorPlugin {
       jsonLength > 0 && jsonLength % 4 === 0 && jsonLength <= bytes - 20;
   }
 
+  private async saveArchive(call: PluginCall): Promise<void> {
+    const name = call.getString('name');
+    const token = call.getString('token');
+    const bytes = call.getNumber('bytes');
+    if (typeof name !== 'string' || typeof token !== 'string' ||
+      !/^leapmore-archive-[0-9]{8}-[0-9]{6}\.txt$/.test(name) || !/^[0-9a-f]{32}$/.test(token) ||
+      !Number.isSafeInteger(bytes) || bytes <= 0) {
+      reject(call, '档案文件参数无效');
+      return;
+    }
+    await this.copyCachedFile(call, name, token, bytes, false);
+  }
+
   private async saveModelFile(call: PluginCall): Promise<void> {
     const name = call.getString('name');
     const token = call.getString('token');
@@ -168,6 +183,10 @@ export class LeapSettings extends CapacitorPlugin {
       reject(call, '模型文件参数无效');
       return;
     }
+    await this.copyCachedFile(call, name, token, bytes, true);
+  }
+
+  private async copyCachedFile(call: PluginCall, name: string, token: string, bytes: number, model: boolean): Promise<void> {
     try {
       const cache = this.context.getApplicationContext().cacheDir;
       const path = cache + '/leapmore-export-' + token + name.slice(-4);
@@ -175,15 +194,18 @@ export class LeapSettings extends CapacitorPlugin {
       const result: SaveResult = { saved: false };
       try {
         const info = await fileIo.stat(source.fd);
-        const header = new ArrayBuffer(23);
-        if (!info.isFile() || info.size !== bytes || await fileIo.read(source.fd, header) !== header.byteLength ||
-          !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
-        fileIo.lseek(source.fd, 0);
+        if (!info.isFile() || info.size !== bytes) throw new Error('缓存文件无效');
+        if (model) {
+          const header = new ArrayBuffer(23);
+          if (await fileIo.read(source.fd, header) !== header.byteLength ||
+            !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
+          fileIo.lseek(source.fd, 0);
+        }
         const options = new picker.DocumentSaveOptions();
         options.newFileNames = [name];
         const targets = await new picker.DocumentViewPicker(this.context).save(options);
         if (targets.length > 0) {
-          if ((await fileIo.stat(source.fd)).size !== bytes) throw new Error('模型文件已变更');
+          if ((await fileIo.stat(source.fd)).size !== bytes) throw new Error('缓存文件已变更');
           const file = await fileIo.open(targets[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
           try {
             await fileIo.copyFile(source.fd, file.fd);
@@ -193,7 +215,7 @@ export class LeapSettings extends CapacitorPlugin {
         }
       } finally { await fileIo.close(source); }
       call.resolve(result);
-    } catch { reject(call, '无法保存模型文件'); }
+    } catch { reject(call, model ? '无法保存模型文件' : '无法保存档案文件'); }
   }
 
   private async saveDocument(call: PluginCall, name: string, contents: () => Uint8Array): Promise<void> {
@@ -521,19 +543,21 @@ export class LeapNet extends CapacitorPlugin {
 }
 
 export interface VehicleSummary {
+  vehicleName?: string; vehicleArt?: string; reportTime?: string; tireBars?: string[]; tireAlert?: boolean;
+  electricRange?: string; fuelRange?: string;
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
   colorScheme?: string; climateOn?: boolean; trunkOpen?: boolean; sentry?: boolean;
   state?: string; power?: string; locked?: string; inside?: string; odometer?: string;
-  lockAction?: string; simulated?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
+  lockAction?: string; simulated?: boolean; canLocate?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
   directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
 interface CardData extends VehicleSummary {
-  dimension: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
+  dimension: number; fontScale: number; stale: boolean; directLock: string; directClimate: string; directTrunk: string; directFind: string;
 }
 interface WidgetAction { action?: string; }
 let pendingWidget: string | undefined;
 export function acceptWidgetAction(action: string): void {
-  if (['open', 'lock', 'climate', 'trunk', 'find'].includes(action)) pendingWidget = action;
+  if (['open', 'location', 'lock', 'climate', 'trunk', 'find'].includes(action)) pendingWidget = action;
 }
 export function widgetPrefs(context: common.Context): preferences.Preferences {
   return preferences.getPreferencesSync(context, { name: 'leapmore_widget' });
@@ -543,15 +567,29 @@ export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
   const key = at > 0 && at === prefs.getSync('direct-result-at', 0) ? 'direct-result' : 'summary';
   return JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
 }
-export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode): formBindingData.FormBindingData {
+export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode,
+  fontScale: number = 1): formBindingData.FormBindingData {
   const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
   const stale = Date.now() - updated > 900_000;
+  // Older and partial snapshots must keep the combined range intact.
+  const distance = /^\d+(?:[.,]\d+)? km$/;
+  const splitRange = distance.test(value.electricRange ?? '') && distance.test(value.fuelRange ?? '');
   const data: CardData = {
     dimension: dimension,
+    fontScale: fontScale > 0 ? fontScale : 1,
     stale: stale,
     sentry: !stale && value.sentry === true,
+    simulated: value.simulated === true,
+    canLocate: value.canLocate === true,
+    vehicleName: value.vehicleName ?? '',
+    vehicleArt: value.vehicleArt === 'c10' || value.vehicleArt === 'b10' ? value.vehicleArt : '',
+    reportTime: value.reportTime ?? '',
+    tireBars: value.tireBars ?? [],
+    tireAlert: value.tireAlert === true,
     range: value.range ?? '— km',
+    electricRange: splitRange ? value.electricRange : '',
+    fuelRange: splitRange ? value.fuelRange : '',
     rangeLabel: value.rangeLabel ?? '续航',
     colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
     climateOn: value.climateOn === true,
@@ -600,7 +638,8 @@ export class LeapWidget extends CapacitorPlugin {
       await prefs.flush();
       const catalog = prefs.getAllSync();
       for (const key of Object.keys(catalog)) if (key.startsWith('widget-')) {
-        await formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number, this.context.config.colorMode)).catch(() => {});
+        await formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number,
+          this.context.config.colorMode, this.context.config.fontSizeScale)).catch(() => {});
       }
       call.resolve();
     } catch { reject(call, '桌面卡片更新失败'); }

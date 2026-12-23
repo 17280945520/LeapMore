@@ -3,9 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { localDay } from '../../data/ha/measurements';
 import { haChargeSessions, haOlderChargeSessions } from '../../data/ha/ledger';
 import { chargeCostTotals, chargeWindowStart } from '../../data/tariff';
-import { combineCharges } from '../../data/combinedRecords';
 import { chargeEnergy } from '../../data/recordEnergy';
 import { StatIcon } from './PeriodMetric';
+import { TariffButton } from './TariffSheet';
 import { Seg } from '../../ui/components';
 import { useModelContext } from '../context';
 import { useDailyPlot } from './useDailyPlot';
@@ -31,10 +31,10 @@ export function useExpenseCharges(m: ReturnType<typeof useModelContext>, days: n
     if (!useHA || m.simulated) return m.records.charges;
     const rows = [...new Map([...(days === 90 && older.data ? older.data.charges : []),
       ...m.ha.records.charges, ...(recent.data ?? [])].map(charge => [charge.id, charge])).values()];
-    const combined = combineCharges(m.cloudRecords.charges, rows);
+    const combined = m.combineHistory({ trips: [], charges: m.cloudRecords.charges }, { trips: [], charges: rows }, true).charges;
     const visible = m.visibleCharges(combined.charges, combined.aliases);
     return m.live ? visible.map(row => chargeEnergy(row, m.energySettings)) : visible;
-  }, [days, useHA, m.live, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, m.energySettings, recent.data, older.data]);
+  }, [days, useHA, m.live, m.simulated, m.records.charges, m.ha.records.charges, m.cloudRecords.charges, m.visibleCharges, m.combineHistory, m.energySettings, recent.data, older.data]);
   const partial = m.usesHA && useHA && (recent.isError ||
     (days === 90 && !older.isFetching && (older.isError || older.data?.coverage !== 'complete')));
   return { charges, partial, loading: useHA && (recent.isLoading || days === 90 && older.isLoading) };
@@ -110,5 +110,6 @@ export function ExpenseCard({ active }: { active: boolean }) {
       <span className="tiny muted">交流 {costText(selected.ac)} · 直流 {costText(selected.dc)}</span>
     </div>}
     {(partial || totals.count < recordCount) && <p className="tiny muted">{partial ? '部分 HA 历史暂不可用。' : ''}合计仅含有实付或估算金额的记录。</p>}
+    <div className="expense-tariff"><span>按充电记录计算，实付优先</span>{active && <TariffButton />}</div>
   </section>;
 }

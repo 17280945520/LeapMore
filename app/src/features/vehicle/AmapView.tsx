@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentProps, CSSProperties } from 'react';
+import type { ComponentProps, CSSProperties, RefObject } from 'react';
 import { favoriteIcon, useSetting } from '../../data/preferences';
 import { kmBetween } from '../../data/ha/measurements';
 import { Icon } from '../../ui/Icon';
@@ -37,13 +37,18 @@ const defaultLocationZoom = 16.35;
 const detailRouteZoomOffset = .35;
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 
-function fitRoute(route: { lat: number; lon: number }[], w: number, h: number, { padX = 47, padY = 36, zoomOffset = 0 } = {}) {
+function routeBounds(route: { lat: number; lon: number }[]) {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const point of route) {
     const { x, y } = project(point.lat, point.lon, 0);
     left = Math.min(left, x); right = Math.max(right, x);
     top = Math.min(top, y); bottom = Math.max(bottom, y);
   }
+  return { left, top, right, bottom };
+}
+
+function fitBounds(bounds: ReturnType<typeof routeBounds>, w: number, h: number, { padX = 47, padY = 36, zoomOffset = 0 } = {}) {
+  const { left, top, right, bottom } = bounds;
   const scale = Math.min(Math.max(1, w - 2 * padX) / Math.max(1e-8, right - left), Math.max(1, h - 2 * padY) / Math.max(1e-8, bottom - top));
   const fitZoom = Math.log2(scale);
   const zoom = Math.max(3, Math.min(17, fitZoom, Math.floor(fitZoom) + zoomOffset));
@@ -69,7 +74,7 @@ export const RouteThumbnail = memo(function RouteThumbnail({ runs, mapStyle, ill
   const w = 160, h = 90;
   const { key, useKeyForMap, appleMaps, ready, revision, palette } = useAmapKey();
   const demo = !!illustrated && !key && mapStyle !== 'satellite';
-  const { center, zoom } = fitRoute(runs.flat(), w, h, { padX: 12, padY: 12 });
+  const { center, zoom } = fitBounds(routeBounds(runs.flat()), w, h, { padX: 12, padY: 12 });
   const p = project(...center, zoom);
   const x = p.x - w / 2, y = p.y - h / 2;
   const tileZoom = tileZoomFor(zoom, window.devicePixelRatio || 1);
@@ -104,8 +109,9 @@ export type FavoriteMarker = { place: Favorite; point: { lat: number; lon: numbe
 // Store local coordinates relative to the first point. Subtracting the
 // origin before handing values to SVG avoids float precision loss at high zoom.
 const routeZoom = 18;
-export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '' : '车辆位置', live = false, preview = false, illustrated: demo = false, favorites, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
-  lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; illustrated?: boolean;
+export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker = 'car', name = marker === 'charge' ? '' : '车辆位置', live = false, preview = false, previewAnchor = homeMapAnchor, illustrated: demo = false, favorites, mapWindow, locationTarget, onLocateVehicle, route, animateRoute = false, selectedAt, onRouteSelect }: {
+  lat: number; lon: number; height?: CSSProperties['height']; name?: string; live?: boolean; preview?: boolean; previewAnchor?: typeof homeMapAnchor; illustrated?: boolean;
+  mapWindow?: RefObject<HTMLDivElement>;
   favorites?: FavoriteMarker[]; locationTarget?: FavoriteMarker | 'vehicle'; onLocateVehicle?: () => void;
   marker?: 'car' | 'charge'; route?: RoutePoint[]; animateRoute?: boolean; selectedAt?: number | null; onRouteSelect?: (at: number | null) => void;
 }) {
@@ -113,7 +119,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   const pointers = useRef(new Map<number, ScreenPoint>());
   const drag = useRef<{ start: ScreenPoint; camera: Camera; picking: boolean; moved: boolean; fromPinch?: boolean } | null>(null);
   const pinch = useRef<{ world: ScreenPoint; zoom: number; length: number } | null>(null);
-  const [size, setSize] = useState({ w: 360, h: typeof height === 'number' ? height : 240 });
+  const [size, setSize] = useState({ w: 360, h: typeof height === 'number' ? height : 240, top: 0, bottom: 0 });
   const [view, setView] = useState<Camera>({ center: [lat, lon], zoom: route && !live ? 13 : defaultLocationZoom });
   const camera = useRef(view);
   camera.current = view;
@@ -142,22 +148,34 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    // The map fills the screen. Its focus, gestures and attribution use the unobstructed area.
+    const area = mapWindow?.current;
     const measure = () => {
       const w = el.clientWidth, h = el.clientHeight;
-      if (w && h) setSize(previous => previous.w === w && previous.h === h ? previous : { w, h });
+      if (!w || !h) return;
+      const top = area?.offsetTop ?? 0;
+      const bottom = area ? h - top - area.offsetHeight : 0;
+      setSize(prev => prev.w === w && prev.h === h && prev.top === top && prev.bottom === bottom ? prev : { w, h, top, bottom });
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (area) ro.observe(area);
     measure();
     return () => ro.disconnect();
-  }, [height, preview, illustrated]);
+  }, [height, preview, illustrated, mapWindow]);
 
+  const visibleHeight = size.h - size.top - size.bottom;
+  const focusY = size.top + visibleHeight / 2;
   const focused = locationTarget === 'vehicle' ? undefined : locationTarget;
   const pins = focused && !favorites?.some(pin => pin.place === focused.place) ? [...(favorites ?? []), focused] : favorites;
-  const fit = useMemo(() => !live && route?.length
-    ? fitRoute(route, size.w, size.h, { zoomOffset: detailRouteZoomOffset })
-    : !locationTarget && favorites?.length ? fitRoute([{ lat, lon }, ...favorites.map(pin => pin.point)],
-      size.w, size.h, { padX: 72, padY: 56, zoomOffset: .35 }) : null, [live, route, size.w, size.h, favorites, locationTarget, lat, lon]);
+  // Dragging the data panel changes the viewport, not the track's projected bounds.
+  const bounds = useMemo(() => !live && route?.length ? routeBounds(route) : null, [live, route]);
+  const fit = useMemo(() => bounds
+    ? fitBounds(bounds, size.w, visibleHeight, {
+      zoomOffset: detailRouteZoomOffset, ...(mapWindow && { padX: 62, padY: 46 }),
+    })
+    : !locationTarget && favorites?.length ? fitBounds(routeBounds([{ lat, lon }, ...favorites.map(pin => pin.point)]),
+      size.w, visibleHeight, { padX: 72, padY: 64, zoomOffset: .35 }) : null, [bounds, size.w, visibleHeight, mapWindow, favorites, locationTarget, lat, lon]);
   useLayoutEffect(() => {
     if (!favorites) return;
     setFollow(true);
@@ -171,8 +189,8 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   const isDark = mapStyle === 'dark';
   const { zoom: z, center } = view;
   const p = project(center[0], center[1], z);
-  const originX = p.x - size.w * (preview ? homeMapAnchor.x : .5);
-  const originY = p.y - size.h * (preview ? homeMapAnchor.y : .5);
+  const originX = p.x - size.w * (preview ? previewAnchor.x : .5);
+  const originY = p.y - (preview ? size.h * previewAnchor.y : focusY);
   const pixelRatio = window.devicePixelRatio || 1;
   const tileZoom = tileZoomFor(z, pixelRatio);
   const tileScale = 2 ** (z - tileZoom);
@@ -243,10 +261,10 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
     setView(current => {
       const focus = project(selectedPoint.lat, selectedPoint.lon, current.zoom);
       const from = project(...current.center, current.zoom);
-      return Math.abs(focus.x - from.x) > size.w / 2 - 14 || Math.abs(focus.y - from.y) > size.h / 2 - 14
+      return Math.abs(focus.x - from.x) > size.w / 2 - 14 || Math.abs(focus.y - from.y) > visibleHeight / 2 - (mapWindow ? 42 : 14)
         ? { ...current, center: [selectedPoint.lat, selectedPoint.lon] } : current;
     });
-  }, [selectedAt, selectedPoint, size.w, size.h]);
+  }, [selectedAt, selectedPoint, size.w, visibleHeight, mapWindow]);
   const car = project(lat, lon, z);
   const carLeft = car.x - originX;
   const carTop = car.y - originY;
@@ -309,10 +327,10 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
     <div className={'amap-view' + (isDark ? ' is-dark' : '') + (preview ? ' amap-preview' : '') + (preview ? '' : ' amap-record') + (route ? ' amap-trip' : '')}
       data-map-style={mapChoice} data-map-zoom={z.toFixed(3)}
       onPointerDownCapture={drawingRoute ? finishRouteIntro : undefined} onKeyDownCapture={drawingRoute ? finishRouteIntro : undefined}
-      style={{ height }} ref={box}>
+      style={{ height, '--map-bottom': size.bottom + 'px', '--map-visible-height': visibleHeight + 'px' } as CSSProperties} ref={box}>
       <div className={tileClass(mapStyle, appleMaps, illustrated, !useKeyForMap || palette === 'soft')}>
         {illustrated && <div className="illustrated-map" style={preview ? undefined : {
-          transform: `translate(${illustrationCenter.x - p.x}px, ${illustrationCenter.y - p.y}px) scale(${Math.max(.55, 2 ** (z - (fit?.zoom ?? defaultLocationZoom)))})`,
+          transform: `translate(${illustrationCenter.x - p.x}px, ${illustrationCenter.y - originY - size.h / 2}px) scale(${Math.max(.55, 2 ** (z - (fit?.zoom ?? defaultLocationZoom)))})`,
         }}><DemoRoads /></div>}
         {appleMaps && !illustrated ? <AppleMap view={{ zoom: z, x: originX, y: originY, width: size.w, height: size.h }}
           dark={isDark} satellite={mapStyle === 'satellite'} dragging={dragging} /> :
@@ -339,11 +357,11 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
       </svg>}
       {picked && <span aria-hidden="true" className="map-sample-time" style={{ left: picked.x, top: picked.y }}>{pinTime}</span>}
       {trajectory.withSpeed && segments.length > 1 && <div className="amap-speed-legend" aria-label="轨迹速度范围">
-        <span>{Math.round(trajectory.lo)}</span><i /><span>{Math.round(trajectory.hi)} km/h</span>
+        <span>{Math.round(trajectory.lo)}</span><i /><span>{Math.round(trajectory.hi)} <span className="speed-unit">km/h</span></span>
       </div>}
       {pins?.map((favorite, i) => {
         const pin = project(favorite.point.lat, favorite.point.lon, z);
-        const near = Math.hypot(pin.x - car.x, pin.y - car.y) < 36;
+        const near = Math.hypot(pin.x - car.x, pin.y - car.y) < 44;
         const active = favorite.place === focused?.place;
         const type = favorite.place.locationPin ? 'amap-favorite' : 'amap-focus-pin';
         return <span key={i} className={type + (active ? ' is-focused' : '') + (near ? ' near-car' : '')}
@@ -358,7 +376,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
         aria-label={name || '充电位置'}
         title={name || undefined}
       >
-        <Icon name={marker === 'charge' ? 'bolt' : 'car'} size={15} />
+        <Icon name={marker === 'charge' ? 'bolt' : mapWindow ? 'carFill' : 'car'} size={mapWindow && marker === 'car' ? 24 : 15} />
         {marker === 'charge' && <span>{name}<time>{pinTime}</time></span>}
       </button>}
       {!preview && (
@@ -411,7 +429,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
                 const centerPixel = project(...current.center, current.zoom);
                 pinch.current = { zoom: current.zoom, length, world: {
                   x: centerPixel.x + x - rect.left - size.w / 2,
-                  y: centerPixel.y + y - rect.top - size.h / 2,
+                  y: centerPixel.y + y - rect.top - focusY,
                 } };
                 drag.current = null;
                 setFollow(false);
@@ -430,7 +448,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
                 const zoom = zoomLimit(pinchStart.zoom + Math.log2(length / pinchStart.length));
                 const scale = 2 ** (zoom - pinchStart.zoom);
                 updateCamera({ zoom, center: unproject(pinchStart.world.x * scale - x + rect.left + size.w / 2,
-                  pinchStart.world.y * scale - y + rect.top + size.h / 2, zoom) });
+                  pinchStart.world.y * scale - y + rect.top + focusY, zoom) });
                 return;
               }
               const d = drag.current;

@@ -1,33 +1,49 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeWidgetLayout } from './widget-layout.mjs';
 import { widgetVectorSvg } from './widget-vector.mjs';
 
 // Export the preview's theme and the Android line artwork as native resources.
 const vectors = 'native/android/res/drawable';
 const platform = process.argv[2];
 if (!['android', 'ios', 'harmony'].includes(platform)) throw Error('未知桌面卡片平台');
+writeWidgetLayout(platform);
 const ios = platform === 'ios';
 const destination = ios ? 'ios/App/LeapWidget/WidgetAssets.xcassets' : 'openharmony/entry/src/main/resources/base/media';
 const info = { author: 'xcode', version: 1 };
 const themes = JSON.parse(readFileSync('src/data/widgetPalette.json', 'utf8'));
 const colors = Object.entries(themes).flatMap(([theme, roles]) => Object.entries(roles).map(([role, value]) =>
   ({ name: 'widget_' + role + '_' + theme, value })));
-// Generate the same location illustration for both native widgets. GPS and addresses stay in the app.
-if (ios || platform === 'android') {
+// Never pick up a local vehicle render from a previous review build.
+const localCars = process.env.LEAPMORE_LOCAL_CAR_ASSETS === '1';
+const androidArt = 'android/app/src/main/res/drawable-nodpi';
+if (platform === 'android') mkdirSync(androidArt, { recursive: true });
+else mkdirSync(destination, { recursive: true });
+for (const [model, file] of [['c10', 'c10-widget'], ['b10', 'b10']]) {
+  const name = 'widget_vehicle_' + model;
+  const source = 'public/assets/' + file + '.png';
+  const target = ios ? iosImage(name, '.png') : platform === 'android' ?
+    join(androidArt, 'leap_' + name + '.png') : join(destination, name + '.png');
+  // The native layouts reference both resource names even in builds with no local cars.
+  copyFileSync(localCars && existsSync(source) ? source : '../icons/brand/leaplink-icon-simple.png', target);
+}
+
+// Only the simulated location uses this illustration. No GPS data is embedded.
+{
   const roads = JSON.parse(readFileSync('src/data/roadIllustration.json', 'utf8'));
   for (const theme of ['light', 'dark']) {
     const name = 'widget_roads_' + theme;
     const paths = roads.map(road => {
       const color = road[theme];
-      if (ios) return '<path d="' + road.path + '" ' + (road.width
+      if (platform !== 'android') return '<path d="' + road.path + '" ' + (road.width
         ? 'fill="none" stroke="' + color + '" stroke-width="' + road.width + '" stroke-linejoin="round" stroke-linecap="round"'
         : 'fill="' + color + '"') + '/>';
       return '<path android:pathData="' + road.path + '" ' + (road.width
         ? 'android:strokeColor="' + color + '" android:strokeWidth="' + road.width + '" android:strokeLineJoin="round" android:strokeLineCap="round"'
         : 'android:fillColor="' + color + '"') + '/>';
     }).join('\n');
-    if (ios) {
-      writeFileSync(iosImage(name, '.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="354" height="198" viewBox="0 0 354 198">' + paths + '</svg>');
+    if (platform !== 'android') {
+      writeFileSync(ios ? iosImage(name, '.svg') : join(destination, name + '.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="354" height="198" viewBox="0 0 354 198">' + paths + '</svg>');
     } else {
       const directory = 'android/app/src/main/res/drawable';
       mkdirSync(directory, { recursive: true });
@@ -43,7 +59,6 @@ if (platform === 'android') {
     colors.map(({ name, value }) => `  <color name="${name}">${value}</color>`).join('\n') + '\n</resources>\n');
   process.exit(0);
 }
-mkdirSync(destination, { recursive: true });
 if (ios) {
   writeFileSync(join(destination, 'Contents.json'), JSON.stringify({ info }));
   for (const { name, value } of colors) {
