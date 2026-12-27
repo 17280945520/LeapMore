@@ -47,7 +47,7 @@ function installFixture() {
   const methods = { LeapTrip: ['configure','setView','reading','state','start','stop','batch','ack','clear','pendingShortcut','applyShortcut','addListener','removeListener'], LeapVault: ['get','set','remove'],
     CapacitorHttp: ['request'], LeapWidget: ['configure','update','consumeDemo'], App: ['addListener','removeListener','getLaunchUrl','getInfo'],
     Browser: ['addListener','removeListener','close'], LeapSettings: ['setEdgeBackEnabled'],
-    LeapGlassNavigation: ['update','addListener','removeListener'] };
+    LeapGlassNavigation: ['update','preview','addListener','removeListener'] };
   window.webkit = { messageHandlers: { bridge: {} } };
   if (sessionStorage.getItem('older-ios')) delete methods.LeapTrip;
   const listeners = new Map();
@@ -105,6 +105,12 @@ function installFixture() {
       if (plugin === 'LeapGlassNavigation') {
         if (method === 'removeListener') listeners.delete(opts.callbackId);
         if (method === 'update') window.glassNavigationUpdates.push(opts);
+        if (method === 'preview') {
+          const active = window.glassNavigationUpdates.at(-1);
+          const icons = window.glassNavigationUpdates.find(update => update.iconMasks)?.iconMasks;
+          window.lastPreview = active;
+          return active?.visible ? { image: icons?.[active.selected], height: 92 } : {};
+        }
         return { system: opts.visible && opts.systemTabBar };
       }
       if (plugin === 'LeapSettings' && method === 'setEdgeBackEnabled') {
@@ -229,6 +235,11 @@ async function until(check) {
 async function phase(value) {
   await until('document.querySelector(".manual-trip")?.dataset.phase === '+JSON.stringify(value)+' && !document.querySelector(".manual-trip button")?.disabled');
 }
+async function stopPhoneRecording() {
+  await b.click('.manual-trip button');
+  if (await b.run('!!document.querySelector(".trip-recording-sheet")')) await b.click('.stop-phone-recording');
+  await phase('ended');
+}
 async function capture(name) {
   if (!process.env.LEAP_TRIP_SCREENSHOTS) return;
   await until('!document.querySelector(".toast")?.innerText');
@@ -282,6 +293,27 @@ try {
   assert.equal(await b.run('!!document.querySelector("[data-gesture-diagnostics]")'), false, 'The temporary gesture overlay is no longer installed');
   await until('!document.querySelector(".tabbar") && window.glassNavigationUpdates.at(-1)?.visible === true');
   await checkHomeTools();
+  assert.equal(await b.run(`(async () => {
+    const { saveModelPreview } = await import('/src/ui/modelPreview.ts');
+    const { capturePage } = await import('/src/ui/pageSnapshot.ts');
+    const root = document.createElement('div');
+    root.innerHTML = '<div class="app-view"><div class="vehicle-surfaces"><div data-model-status="full"><iframe></iframe></div></div></div>';
+    document.body.append(root);
+    try {
+      const frame = root.querySelector('iframe');
+      const source = document.createElement('canvas');
+      source.width = source.height = 4;
+      const ctx = source.getContext('2d');
+      ctx.fillStyle = '#2468ac';
+      ctx.fillRect(0, 0, 4, 4);
+      saveModelPreview(frame, await createImageBitmap(source));
+      const { page } = capturePage(root, root.firstElementChild, 'swipe-back-snapshot');
+      ctx.clearRect(0, 0, 4, 4);
+      saveModelPreview(frame, await createImageBitmap(source));
+      return page.inert && !page.querySelector('iframe') &&
+        page.querySelector('.model-preview')?.getContext('2d').getImageData(1, 1, 1, 1).data.join() === '36,104,172,255';
+    } finally { root.remove(); }
+  })()`), true, 'The frozen model survives frame replacement without starting another viewer');
   const nativeIcons = await b.run('window.glassNavigationUpdates.find(update => update.visible && update.systemTabBar)?.iconMasks');
   assert.equal(new Set(nativeIcons).size, 4, 'The system tab bar receives a distinct original icon for each tab');
   assert.ok(nativeIcons.every(icon => icon.startsWith('iVBORw0KGgo')), 'The original icons are encoded as PNG masks');
@@ -299,6 +331,11 @@ try {
   }
   await b.click('[aria-label=座椅与加热]');
   await until('!!document.querySelector("dialog[open]") && window.glassNavigationUpdates.at(-1)?.visible === false');
+  assert.deepEqual(await b.run(`(() => {
+    const panel = document.querySelector('dialog[open]');
+    return [getComputedStyle(panel.querySelector('.sheet')).animationDuration,
+      getComputedStyle(panel, '::backdrop').animationDuration];
+  })()`), ['0.3s', '0.22s'], 'A sheet and its backdrop use the shared presentation and fade timings');
   assert.equal(await b.run('!!document.querySelector(".tabbar")'), false);
   await b.click('dialog[open] [aria-label=关闭]');
   await until('!document.querySelector("dialog[open]") && window.glassNavigationUpdates.at(-1)?.visible === true');
@@ -328,12 +365,20 @@ try {
   const systemColor = value => b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
   await systemColor('light');
   await until('document.documentElement.dataset.theme === "light"');
+  await until('window.lastPreview?.visible && lastPreview.selected === 3 && !lastPreview.dark');
+  await b.run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   await b.run(`(() => {
     window.appearanceEntered = false;
+    window.appearanceStaged = false;
     const observer = new MutationObserver(() => {
+      if (document.querySelector('.page-staging > .swipe-back-snapshot .ios-bar-preview')) {
+        window.appearanceStaged = window.glassNavigationUpdates.at(-1)?.visible === true;
+      }
       const view = document.querySelector('.page-entering > .app-view');
       if (view) {
         window.appearanceDurations = view.getAnimations().map(animation => animation.effect.getTiming().duration);
+        window.appearanceEase = view.getAnimations().find(a => a.effect.getTiming().duration === 280)?.effect.getTiming().easing;
+        window.pageShade = document.querySelector('.page-dim')?.getAnimations()[0]?.effect.getTiming().duration;
         window.appearanceEntered = true;
         observer.disconnect();
       }
@@ -343,8 +388,11 @@ try {
   })()`);
   await until('!!document.querySelector(".swipe-back-enabled") && location.hash === "#/mine/appearance"');
   await until('window.appearanceEntered');
-  assert.ok(await b.run('appearanceDurations.includes(340)'), 'iOS retains its 340 ms page transition');
+  assert.ok(await b.run('appearanceDurations.includes(280)'), 'iOS retains its 280 ms page transition');
+  assert.ok(await b.run('appearanceStaged && pageShade === 280'), 'The bar survives first paint and dimming follows the same clock');
+  assert.equal(await b.run('appearanceEase'), 'cubic-bezier(0.25, 0, 0.45, 1)', 'The full slide accelerates before decelerating');
   await until('!document.querySelector(".page-entering")');
+  assert.equal(await b.run('glassNavigationUpdates.at(-1).visible'), false, 'The secondary page owns the whole screen');
   const edgeY = await b.run('document.querySelector(".settings-title, .appbar .title").getBoundingClientRect().top + 8');
   await touch('touchStart', { x: 5, y: edgeY });
   for (const x of [25, 65, 140]) await touch('touchMove', { x, y: edgeY });
@@ -366,8 +414,54 @@ try {
   assert.equal(await b.run('location.hash'), '#/mine/appearance', 'Cancelled touch never navigates');
   await dragFromTitle(145);
   assert.equal(await b.run('location.hash'), '#/mine/appearance');
+  await b.run(`window.coveredCommit = false;
+    window.coverObserver = new MutationObserver(() => {
+      const cover = document.querySelector('.page-handoff');
+      if (location.hash === '#/mine' && cover && getComputedStyle(cover).opacity === '1') window.coveredCommit = true;
+    });
+    coverObserver.observe(document.querySelector('.app-screen'), { childList:true })`);
   await touch('touchEnd');
   await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot")');
+  assert.ok(await b.run('coverObserver.disconnect(); coveredCommit && !document.querySelector(".page-dim, .page-staging")'),
+    'A committed swipe keeps the parent opaque across routing and removes temporary layers after paint');
+  await b.send('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' },
+  ] });
+  await until('matchMedia("(prefers-reduced-motion: reduce)").matches');
+  await b.click('a[href="#/mine/experiments"]');
+  await until('location.hash === "#/mine/experiments" && window.edgeBackEnabled === true');
+  assert.equal(await b.run('!!document.querySelector(".page-staging,.page-entering,.swipe-back-snapshot,.page-dim")'), false,
+    'Reduced motion skips staging, parallax and dimming');
+  await edgeBack();
+  await until('location.hash === "#/mine" && window.edgeBackEnabled === false');
+  await systemColor('light');
+  await until('window.glassNavigationUpdates.at(-1)?.visible && !matchMedia("(prefers-reduced-motion: reduce)").matches');
+  await b.run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  await b.click('a[href="#/mine/appearance"]');
+  await until('location.hash === "#/mine/appearance" && !!document.querySelector(".page-entering .ios-bar-preview")');
+  await until('!document.querySelector(".page-entering")');
+  await b.run(`(() => {
+    window.tapReturn = {};
+    const observer = new MutationObserver(() => {
+      const leaving = document.querySelector('.page-leaving');
+      const cover = document.querySelector('.page-handoff .ios-bar-preview');
+      if (leaving && cover) tapReturn.covered = true;
+      if (cover && !leaving) tapReturn.handoff = true;
+      if (leaving && document.querySelector('.page-dim')) {
+        tapReturn.timings = [leaving, cover?.parentElement, document.querySelector('.page-dim')].map(element => {
+          const effect = element?.getAnimations()[0]?.effect.getTiming();
+          return effect && [effect.duration, effect.easing];
+        });
+      }
+      if (tapReturn.covered && !cover) observer.disconnect();
+    });
+    observer.observe(document.querySelector('.app-screen'), { childList:true });
+    Array.from(document.querySelectorAll('.app-view a[data-page-back]')).find(a => a.getClientRects().length).click();
+  })()`);
+  await until('location.hash === "#/mine" && !document.querySelector(".swipe-back-snapshot,.page-dim")');
+  assert.deepEqual(await b.run('tapReturn'), {
+    covered: true, handoff: true, timings: Array(3).fill([280, 'cubic-bezier(0.25, 0, 0.45, 1)']),
+  }, 'The departing page, system bar preview and shade all use the same 280 ms return');
   await until(`!!document.querySelector('a[href="#/mine/experiments"]')`);
   await b.click('a[href="#/mine/experiments"]');
   await until('location.hash === "#/mine/experiments" && document.querySelector(".settings-title")?.textContent === "实验功能"');
@@ -501,18 +595,21 @@ try {
   await b.click('.vcard'); await route('/records?tab=charges'); await phase('recording');
   assert.equal(await b.run('tripCounts().web["review-c10"]'),startReads,'记录页切换、手动刷新、切车、重开均应复用原生采样');
   assert.equal(await b.run('tripCounts().native'),2);
-  await route('/records'); await phase('recording'); await b.click('.manual-trip button'); await phase('ended');
+  await route('/records'); await phase('recording'); await stopPhoneRecording();
   await until('tripCounts().web["review-c10"] > '+startReads);
   await route('/charging'); await phase('ended');
   await b.run("window.tripActivity = 'drive'"); await route('/records'); await phase('ended');
   await b.click('.manual-trip button'); await phase('recording');
-  assert.match(await b.run('document.querySelector(".manual-trip time").innerText'),/\d{2}:\d{2}:\d{2}/);
-  await until("document.querySelector('.manual-trip-metrics')?.innerText.includes('0.7 km')");
+  await until("document.querySelector('.manual-trip .trip-readings dd')?.textContent === '0.7 km'");
+  assert.equal(await b.run('document.querySelectorAll(".manual-trip,.recording").length'), 1);
   await capture('trip-recording');
+  await b.click('.trip-recording-more');
+  await until('!!document.querySelector(".trip-recording-sheet .stop-phone-recording")');
+  assert.match(await b.run('document.querySelector(".trip-last-sample time").innerText'),/\d{2}:\d{2}:\d{2}/);
   await b.click('.manual-trip .trip-end-action');
   await until('document.querySelector(".app-toast")?.innerText.includes("后台继续记录")');
   await phase('recording');
-  await until('!document.querySelector(".manual-trip .trip-end-action")');
+  await until('!document.querySelector(".trip-recording-more")');
   await b.run('interruptTripFixture()'); await phase('interrupted');
   const timestamp = await b.run('document.querySelector(".manual-trip time").dateTime');
   await until('document.querySelector(".manual-trip-note")?.textContent.includes("中断")');
@@ -520,7 +617,7 @@ try {
   await b.reload(); await phase('interrupted');
   assert.equal(await b.run('document.querySelector(".manual-trip time").dateTime'),timestamp);
   await b.click('.manual-trip button'); await phase('recording');
-  await b.click('.manual-trip button'); await phase('ended');
+  await stopPhoneRecording();
   const recordingSettings = async (phone, sync = false) => {
     await route('/records-source');
     await until(sourceIs(phone, sync));
@@ -544,7 +641,7 @@ try {
   await recordingSettings(true); await phase('recording');
   await route('/records'); await phase('recording');
   assert.equal(await b.run('tripCounts().start'), starts + 1, 'opening settings does not start a second recorder');
-  await b.click('.manual-trip button'); await phase('ended');
+  await stopPhoneRecording();
   await recordingSettings(true); await phase('ended');
   await b.run('window.denyNextTripStart = true');
   await b.click('.manual-trip button');
@@ -708,15 +805,23 @@ try {
   await until('!!document.querySelector("[role=switch][aria-label=自动签到]")');
   assert.equal(await b.run('!!document.querySelector("[aria-label=液态玻璃底栏]")'), false, 'Android no longer exposes a glass experiment switch');
   await route('/home');
-  await until('!!document.querySelector(".tabbar")');
+  await until('!!document.querySelector(".tabbar") && !document.documentElement.dataset.androidPage');
+  await b.run(`window.pageAnimations = [];
+    document.addEventListener('animationstart', e => {
+      if (e.animationName.startsWith('android-')) pageAnimations.push(e.animationName);
+    })`);
   await b.click('.tabbar [aria-label="记录"]');
-  await until('location.hash === "#/records"');
+  await until('location.hash === "#/records" && !!document.querySelector("[aria-label=记录设置]")');
+  await until('pageAnimations.includes("android-tab-in")');
   await b.click('[aria-label="记录设置"]');
-  await until('location.hash === "#/records-source"');
+  await until('location.hash === "#/records-source" && !!document.querySelector(".records-source")');
+  await until('pageAnimations.includes("android-enter")');
   await b.run('androidBack()');
-  await until('location.hash === "#/records"');
+  await until('location.hash === "#/records" && !!document.querySelector("[aria-label=记录设置]")');
+  await until('pageAnimations.includes("android-leave")');
   await b.run('androidBack()');
-  await until('location.hash === "#/home"');
+  await until('location.hash === "#/home" && !document.documentElement.dataset.androidPage && !!document.querySelector(".home-screen")');
+  assert.equal(await b.run('!!document.querySelector(".swipe-back-snapshot, .page-entering")'), false);
   await b.run('androidBack()');
   assert.equal(await b.run('location.hash'), '#/home', 'Android back stops at the vehicle home tab');
   await route('/records?tab=charges');
@@ -822,7 +927,7 @@ try {
   await until('[...document.querySelectorAll(".record-summary-top .record-reading")].slice(0,2).map(x=>x.textContent).join("/") === "14.0 km/1 段"');
   assert.equal(await b.run('document.querySelectorAll(".trip-row").length'), 1);
   await b.click('.trip-row');
-  await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');
+  await until('document.querySelector(".record-detail-title b")?.textContent === "14.0"');
   const detailHash = await b.run('location.hash');
   await setPhoneRecording(false);
   await until('!sessionStorage.getItem("android-running")');
@@ -831,7 +936,7 @@ try {
   await until('[...document.querySelectorAll(".record-summary-top .record-reading")].slice(0,2).map(x=>x.textContent).join("/") === "14.0 km/1 段"');
   assert.equal(await b.run('!!document.querySelector(".recording,.manual-trip")'), false);
   assert.equal(await b.run('!!document.querySelector(".record-range-toggle")'), true);
-  await b.click('.trip-row'); await until('document.querySelector(".trip-info")?.innerText.includes("14.0")');
+  await b.click('.trip-row'); await until('document.querySelector(".record-detail-title b")?.textContent === "14.0"');
   assert.equal(await b.run('location.hash'), detailHash);
   assert.deepEqual(b.errors,[]);
   console.log('通过：一级标签页无返回、内容区与 iOS 左缘跟手和取消、车模设置页普通区域返回、直接打开降级、弹层阻止返回，以及行程和充电回归');

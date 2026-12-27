@@ -39,7 +39,12 @@ function installLab(platform, purpose, scenario, boot) {
     events.push('vehicle-confirmed');
     return connection;
   }
+  const recovery = scenario === 'submitted' && {
+    delegation:'paired-android-v1', door_access:'allowed', enrollment:'unsupported', continuation:'available',
+    grant_id:crypto.randomUUID(), valid_until:Date.now()+3600000, recovery:'submitted', recovery_id:'1'.repeat(64),
+  };
   const lab = window.c10Fixture = {
+    recovery,
     backend: boot && { accountScope:scope, deviceId:boot.device_id, instanceId:boot.instance_id,
       token:boot.token, url:'http://192.168.5.10:8123', lan:true, kind:'ha' },
     async lan(options) {
@@ -62,6 +67,10 @@ function installLab(platform, purpose, scenario, boot) {
     dispatch: async (op, params) => {
       events.push(op);
       if (offline) return {error:{code:'unavailable'}};
+      if (recovery) {
+        expect(op === 'bluetooth/status' && params.recovery === 'manual-v1');
+        return { result:recovery };
+      }
       if (op === 'bluetooth/authorize' && scenario === 'revoked') await pipe('test/revoke', {});
       if (op === 'bluetooth/authorize' && scenario === 'grant-changed') await pipe('test/change-grant', {});
       if (op === 'bluetooth/authorize' && scenario === 'owner-changed') await pipe('test/change-owner', {});
@@ -71,7 +80,7 @@ function installLab(platform, purpose, scenario, boot) {
     setOffline(value) { offline = value; },
     replaceSession() { connection.passiveKey.grantId = crypto.randomUUID(); local.connectionIssue = true; },
     near() {
-      if (platform === 'ios') local.connectionIssue = true; // unidentified peripheral
+      if (platform !== 'android') local.connectionIssue = true; // unidentified peripheral
       else update({ ...local, sessionId:crypto.randomUUID() }); // native automatic connection
       document.dispatchEvent(new Event('visibilitychange'));
     },
@@ -99,7 +108,7 @@ function installLab(platform, purpose, scenario, boot) {
         const check = await pipe('test/redeem', { purpose, request_id:request.requestId, receipt_id:options.receiptId,
           grant_id:options.grantId, valid_until:options.validUntil });
         expect(check.result?.grantId && check.result.validUntil > Date.now());
-        Object.assign(local, check.result, { enabled:true, paused:false, pending:true, firstDiscovery: platform === 'ios',
+        Object.assign(local, check.result, { enabled:true, paused:false, pending:true, firstDiscovery: platform !== 'android',
           running:true, zone:options.zone, autoUnlock:options.autoUnlock, autoLock:options.autoLock });
         if (scenario === 'expires') local.validUntil = Date.now() + 4500;
         request = undefined;
@@ -117,7 +126,7 @@ function installLab(platform, purpose, scenario, boot) {
       if (method === 'connectKey') {
         expect(options.vin === vin && options.accountId === scope && options.usePairedKey && local.enabled &&
           !local.paused && options.grantId === local.grantId);
-        if (platform === 'ios' && local.firstDiscovery) return new Promise((resolve, reject) => {
+        if (platform !== 'android' && local.firstDiscovery) return new Promise((resolve, reject) => {
           saved = { options, resolve, reject };
           for (const cb of listeners.values()) cb({ sessionId:options.sessionId, candidates:[{ id:'phone-candidate-1', name:'模拟 C10 蓝牙' }] });
         });
@@ -208,7 +217,18 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
     await until(tab,'!!document.querySelector('+JSON.stringify(open)+')','open');
     await tab.click(open);
     const toggle = '.bluetooth-key-card [role=switch]';
-    if (scenario === 'no-driver') {
+    if (scenario === 'submitted') {
+      await shows(tab,'签发结果待确认');
+      const check = `[...document.querySelectorAll('.bluetooth-key-card button:enabled')].find(b => b.textContent.includes('检查申请状态'))`;
+      await until(tab,'!!'+check,'read-only check');
+      assert.deepEqual(await tab.run('keyEvents'), ['bluetooth/status']);
+      await tab.run(check+'.click()');
+      await until(tab, 'keyEvents.length > 1 && !!'+check, 'read-only refresh');
+      await shows(tab,'签发结果待确认');
+      await pressButton(tab,'重新同步钥匙');
+      await shows(tab,'将再次向零跑云同步本车钥匙');
+      assert.deepEqual(await tab.run('keyEvents'), ['bluetooth/status','bluetooth/status']);
+    } else if (scenario === 'no-driver') {
       await shows(tab,'尚无法验证');
       assert.equal(await tab.run('document.querySelector('+JSON.stringify(toggle)+').disabled'), true);
       assert.deepEqual(await tab.run('keyEvents'), ['bluetooth/status']);
@@ -219,6 +239,7 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
       await shows(tab,submit);
       await tab.click('input[aria-label="仅自动闭锁"]');
       if (platform === 'android' && kind === 'ha' && scenario === 'ok') await capture(tab, 'sim-c10-' + purpose);
+      if (platform === 'openharmony' && kind === 'ha' && scenario === 'ok') await capture(tab, 'harmony-' + purpose, false);
       await pressButton(tab,submit);
       if (['revoked','owner-changed','grant-changed'].includes(scenario)) {
         await shows(tab,'未申请新钥匙');
@@ -232,11 +253,11 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
         assert.equal(state.zone, purpose === 'continue' ? 'far' : 'default');
         assert.equal(await tab.run('document.body.innerText.includes("本机已通过车辆蓝牙认证")'), false);
         await tab.run('c10Fixture.near()');
-        if (platform === 'ios') {
+        if (platform !== 'android') {
           await shows(tab,'手动选择本车蓝牙');
           await tab.click('.bluetooth-key-card > .row');
         }
-        if (platform === 'ios') {
+        if (platform !== 'android') {
           await shows(tab,'模拟 C10 蓝牙');
           if (scenario === 'cancel') {
             await pressButton(tab,'取消连接');
@@ -305,7 +326,7 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
       }
     }
     const result = await tab.run('c10Fixture.result()');
-    assert.equal(result.approvals, ['no-driver','revoked','grant-changed'].includes(scenario) ? 0 : 1);
+    assert.equal(result.approvals, ['no-driver','revoked','grant-changed','submitted'].includes(scenario) ? 0 : 1);
     assert.equal(result.other_owner, scenario === 'owner-changed');
     if (purpose === 'continue') assert.equal(result.existing,true);
     assert.deepEqual(await tab.run('forbiddenCalls'), []);
@@ -322,7 +343,9 @@ async function caseFor(installFixture, platform, kind, purpose, scenario) {
 }
 
 export async function checkDelegation(installFixture) {
-  for (const [platform,kind,purpose,scenario] of [
+  const harmony = process.argv.includes('--harmony');
+  const cases = [
+    ['ios','server','enroll','submitted'], ['android','ha','enroll','submitted'],
     ['android','lan','enroll','wrong-vin'],
     ['android','lan','enroll','ok'], ['android','lan','continue','ok'],
     ['android','ha','enroll','ok'], ['android','ha','continue','ok'],
@@ -333,5 +356,12 @@ export async function checkDelegation(installFixture) {
     ['android','lan','continue','suspended'], ['ios','server','continue','offline'],
     ['android','server','enroll','expires'], ['android','ha','continue','owner-changed'],
     ['ios','server','enroll','cancel'], ['android','lan','continue','stale'], ['ios','ha','continue','grant-changed'],
-  ]) await caseFor(installFixture, platform, kind, purpose, scenario);
+  ];
+  const checked = new Set();
+  for (const [platform,kind,purpose,scenario] of cases) {
+    const id = JSON.stringify([kind,purpose,scenario]);
+    if (harmony && checked.has(id)) continue;
+    checked.add(id);
+    await caseFor(installFixture, harmony ? 'openharmony' : platform, kind, purpose, scenario);
+  }
 }

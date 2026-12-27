@@ -1,4 +1,5 @@
 import type { PreparationPreset } from '../data/cloud/preparation';
+import type { WidgetLayouts } from '../features/vehicle/widgetLayout';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export type WidgetImage = { image: string; width: number; height: number; actual: boolean };
@@ -7,7 +8,7 @@ export type WidgetRender = {
   width: number; height: number; custom: boolean; fontScale: number;
 };
 interface DesktopState {
-  upperScale: number;
+  layouts: WidgetLayouts;
   vehicle: string;
   vehicleName: string;
   vehicleArt?: 'c10' | 'b10';
@@ -62,7 +63,7 @@ interface WidgetStatus {
 export type WidgetControlRequest = { action: string; vehicle: string };
 type QuickTarget = { id: string; title: string; preset: boolean };
 type QuickCatalog = { targets: QuickTarget[]; tiles: Record<string, QuickTarget> };
-type WidgetLaunch = { action?: string; target?: string };
+type WidgetLaunch = { action?: string; target?: string; invitation?: string; slot?: string };
 export type DemoQuickEffect = { action: string; vehicleId: string; preset?: PreparationPreset };
 const plugin = registerPlugin<{
   preview(options: WidgetRender): Promise<WidgetImage>;
@@ -72,7 +73,7 @@ const plugin = registerPlugin<{
   clear(): Promise<void>;
   take(): Promise<WidgetLaunch>;
   takeDemo(): Promise<{effects: string}>;
-  publishQuick(options: QuickCatalog): Promise<void>;
+  publishQuick(options: QuickCatalog | { slots: string }): Promise<void>;
   addTile(options: { slot: string }): Promise<{ message: string }>;
   controlCenterStatus(): Promise<{ available: boolean; kinds?: string[] }>;
   closeControl(): Promise<void>;
@@ -87,7 +88,10 @@ export const widgetBridge = {
     return JSON.parse((await plugin.takeDemo()).effects);
   },
   async publishQuick(catalog: QuickCatalog) {
-    if (['ios', 'android'].includes(Capacitor.getPlatform())) await plugin.publishQuick(catalog).catch(() => {});
+    if (Capacitor.getPlatform() === 'openharmony') {
+      // Targets stay in the app. The launcher needs only the visible action names.
+      await plugin.publishQuick({ slots: Object.keys(catalog.tiles).join(',') }).catch(() => {});
+    } else if (['ios', 'android'].includes(Capacitor.getPlatform())) await plugin.publishQuick(catalog).catch(() => {});
   },
   async addTile(slot: string) { return (await plugin.addTile({ slot })).message; },
   controlCenterStatus: () => plugin.controlCenterStatus(),

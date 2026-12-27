@@ -11,11 +11,11 @@ export type BackendState = CarState & {
 };
 export type PendingCommand = { requestId: string; submittedAt: number };
 
-// A capability negotiated for a new iOS key only. Never change the v1 proof
+// Discovery by service on iOS and Harmony. Never change the v1 proof
 // or request a new credential when continuing an installation's existing key.
 export function keyDiscoveryHint(vehicle: Vehicle, platform: string, purpose: 'enroll' | 'continue') {
   const access = vehicle.backendAccess;
-  return platform === 'ios' && purpose === 'enroll' && access?.keyDiscovery === 'corebluetooth-v1' &&
+  return (platform === 'ios' || platform === 'openharmony') && purpose === 'enroll' && access?.keyDiscovery === 'corebluetooth-v1' &&
     access.historyOnly === false && access.bluetoothStatus && vehicle.grants?.control && vehicle.commandRights?.includes('110')
     ? { discovery: 'corebluetooth-v1' } : {};
 }

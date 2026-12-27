@@ -37,7 +37,7 @@ export function recoveryHelp(stage: NonNullable<KeyOffer['recovery']>['stage']) 
   const transfer = stage === 'transfer';
   return {
     status: transfer ? '原手机配对已解除。可为这部手机重新申请钥匙。' :
-      stage === 'submitted' ? '上次同步结果未确认，本机未找到钥匙。可以重新同步。' :
+      stage === 'submitted' ? '后端已提交申请，签发结果待确认。本机未找到钥匙，请先检查状态。' :
       '本机未找到钥匙。后端保留了上次记录，可以重新同步。',
     confirm: (transfer ? '将重新绑定到这部手机。' : '将再次向零跑云同步本车钥匙。') +
       '同步时无需靠近车辆。可能影响其他手机上的钥匙，请备好其他解锁方式。',

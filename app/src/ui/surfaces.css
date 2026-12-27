@@ -50,7 +50,6 @@ html[data-theme=dark] .app-screen {
   background-size: 100% var(--sh);
 }
 .with-nav :is(.home-cards .climate, .home-entries .entry, .energy-grid .card, .record-rows[data-view=cards] .record-swipe),
-.control-menu > .control-shortcuts,
 .app-scroll-content:has(> .record-detail .trip-map-layout) > .record-detail-header,
 .record-detail-content > .trip-map-panel,
 .location-page :is(.location-bar, .location-card),
@@ -219,7 +218,7 @@ html[data-platform=android] .tabbar:not(.nav-glass) .tab svg { transition: none;
   }
   html[data-platform=android] .tab-swipe-dragging > .tabbar:not(.nav-glass) .tab-indicator { transition: none; }
 }
-.with-nav .app-view { scroll-padding-bottom: calc(76px + var(--nav-bottom)); }
+.with-nav > .app-view { scroll-padding-bottom: calc(76px + var(--nav-bottom)); }
 /* Keep scrolling text out of the transparent edges of the floating tab bar. */
 .with-nav:not(.home-screen)::after {
   content: ""; position: absolute; z-index: 18; pointer-events: none; inset: auto 0 0;

@@ -2,6 +2,11 @@ import type { MouseEvent } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { LinkProps, Location } from 'react-router-dom';
 
+export const tabs = [
+  ['/home', '车辆', 'carFill'], ['/records', '记录', 'routeFill'],
+  ['/energy', '统计', 'statsFill'], ['/mine', '我的', 'userFill'],
+] as const;
+
 type PageView = {
   top: number;
   folds: Record<string, boolean>;

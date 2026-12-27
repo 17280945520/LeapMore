@@ -2,10 +2,15 @@ export class WidgetValues {
   dimension: number = 2;
   fontScale: number = 1;
   upperScale: number = 1;
+  upperRatio: number = 0;
+  buttonScale: number = 1;
+  fields: string[] = [];
   vehicleName: string = '';
   vehicleArt: string = '';
   simulated: boolean = false;
   canLocate: boolean = false;
+  mapImage: string = '';
+  formImages?: Record<string, number>;
   reportTime: string = '';
   tireBars: string[] = [];
   tireAlert: boolean = false;

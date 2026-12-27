@@ -965,7 +965,7 @@ export class LiveVehicleClient implements VehicleClient {
     }
   }
 
-  private async bluetoothController(vehicle: Vehicle, platform: 'android' | 'ios') {
+  private async bluetoothController(vehicle: Vehicle, platform: 'android' | 'ios' | 'openharmony') {
     const { vin } = vehicle;
     const metadata = await this.carGet('v3/api/vehicleinfo/commonConfig', { appVersion: APP_VERSION, osType: 'Android', vin },
       vin, false, 12000, vehicle.carType);
@@ -976,7 +976,7 @@ export class LiveVehicleClient implements VehicleClient {
     }
     const mac = controller.mac;
     if (typeof mac !== 'string' || !/^(?:[\da-f]{12}|(?:[\da-f]{2}:){5}[\da-f]{2})$/i.test(mac.trim())) {
-      if (platform === 'ios') return { address: undefined, controller };
+      if (platform !== 'android') return { address: undefined, controller };
       throw new RemoteCommandError('零跑云暂未提供本车的蓝牙地址。');
     }
     const address = mac.trim().replaceAll(':', '').toUpperCase();
@@ -1000,7 +1000,7 @@ export class LiveVehicleClient implements VehicleClient {
 
   // Read-only hints are requested only during explicit enrollment, never during
   // connection or background retries. Missing hints must not trigger reissuance.
-  private async completeBluetoothProfile(vehicle: Vehicle, platform: 'android' | 'ios',
+  private async completeBluetoothProfile(vehicle: Vehicle, platform: 'android' | 'ios' | 'openharmony',
     profile: BluetoothProfile, signal: AbortSignal) {
     const { vin, carType } = vehicle;
     const read = async (path: string, params: Record<string, string>, headers: Record<string, string>): Promise<Record<string, unknown>> => {
@@ -1092,7 +1092,7 @@ export class LiveVehicleClient implements VehicleClient {
     throw new RemoteCommandError('蓝牙钥匙证书同步失败' + detail + '。');
   }
 
-  async getBluetoothKey(vehicleId: string, vin: string, signal: AbortSignal, platform: 'android' | 'ios' = 'android',
+  async getBluetoothKey(vehicleId: string, vin: string, signal: AbortSignal, platform: 'android' | 'ios' | 'openharmony' = 'android',
     remember?: (vehicles: Vehicle[]) => Promise<void>) {
     signal.throwIfAborted();
     const vehicles = await this.getVehicles();
@@ -1117,13 +1117,13 @@ export class LiveVehicleClient implements VehicleClient {
       throw new RemoteCommandError('零跑云返回了未知的蓝牙钥匙类型。');
     }
     const keyType = Number(receivedType);
-    // CoreBluetooth doesn't expose the peripheral's MAC. On iOS this is
-    // an optional hint only when the vehicle advertises its full address.
+    // iOS and Harmony can discover an opaque device ID. A MAC is an
+    // optional hint there; conflicting vehicle identities still fail closed.
     let address: string | undefined;
     let controller: Record<string, unknown> | undefined;
     try { ({ address, controller } = await this.bluetoothController(vehicle, platform)); }
     catch (error) {
-      if (platform !== 'ios' || error instanceof BluetoothAddressMismatch || error instanceof CloudSessionExpired ||
+      if (platform === 'android' || error instanceof BluetoothAddressMismatch || error instanceof CloudSessionExpired ||
         vehicleCredentialsRejected(error) || error instanceof ServiceFailure && error.kind === 'forbidden') throw error;
     }
     signal.throwIfAborted();

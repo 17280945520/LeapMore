@@ -1,3 +1,4 @@
+import { dragPreview, expectPreview, swipeWidget } from './widget-preview.mjs';
 import assert from 'node:assert/strict';
 import { browser, wait } from './cdp.mjs';
 
@@ -9,6 +10,13 @@ function installBridge(platform) {
   else window.CapacitorCustomPlatform = { name: platform };
   localStorage.setItem('leapmore.mode', JSON.stringify('demo'));
   localStorage.setItem('leapmore.activeVehicle', JSON.stringify('demo-c10'));
+  // Start each fixture tab with a legacy installation. Reloads in that tab
+  // must retain any newer per-size choices written by the test.
+  if (!sessionStorage.getItem('widget-layout-fixture')) {
+    sessionStorage.setItem('widget-layout-fixture', '1');
+    localStorage.removeItem('leapmore.widget.layouts');
+    localStorage.setItem('leapmore.widget.upperScale', '1.1');
+  }
   let pending = { action: 'find' };
   window.widgetPress = request => { pending = request; };
   const plugins = {
@@ -24,9 +32,11 @@ function installBridge(platform) {
     nativePromise: async (plugin, op, options) => {
       if (plugin === 'LeapWidget' && op === 'preview') {
         const { size, columns, width, height } = options;
-        window.lastPreview = { size, columns };
+        window.previews ??= {};
+        window.previews[size] = { columns, layout: options.summary.layouts[size] };
         return { width, height, actual: false, image: document.createElement('canvas').toDataURL() };
       }
+      if (plugin === 'LeapWidget' && op === 'update') window.publishedLayouts = options.summary.layouts;
       if (plugin === 'LeapWidget' && op === 'take') {
         const result = pending;
         pending = {};
@@ -69,15 +79,83 @@ for (const platform of ['ios', 'openharmony', 'android']) {
       await shown(page, '.widget-columns button:last-child');
       await shown(page, '.widget-page a[href$="/widgets/guide"]');
       await page.click('.widget-columns button:last-child');
-      for (const [index, size] of [[2, 'medium'], [3, 'large'], [1, 'small']]) {
-        await page.click('.widget-picker button:nth-child(' + index + ')');
+      assert.equal(await page.run('document.querySelector(".widget-picker")'), null);
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      await expectPreview(page, 'medium');
+      await dragPreview(page, .04);
+      await expectPreview(page, 'medium');
+      await dragPreview(page, -.58, 0, true);
+      await expectPreview(page, 'medium');
+      await dragPreview(page, .02, -.23);
+      await expectPreview(page, 'medium');
+      const editorOffset = () => page.run('document.querySelector(".widget-editor").getBoundingClientRect().top - document.querySelector(".widget-desktop").getBoundingClientRect().top');
+      const initialOffset = await editorOffset();
+      for (const size of ['medium', 'large', 'small']) {
+        await swipeWidget(page, size);
+        assert.equal(await editorOffset(), initialOffset, '切换尺寸时设置区应保持原位');
         const columns = size === 'small' ? 2 : 5;
-        for (let i = 0; i < 50 && !await page.run(
-          'window.lastPreview?.size === ' + JSON.stringify(size) + ' && window.lastPreview.columns === ' + columns
-        ); i++) await wait(60);
-        assert.deepEqual(await page.run('window.lastPreview'), { size, columns });
+        const preview = 'window.previews?.' + size;
+        for (let i = 0; i < 50 && !await page.run(preview + '?.columns === ' + columns); i++) await wait(60);
+        assert.equal(await page.run(preview + '.columns'), columns);
         assert.equal(await page.run('!!document.querySelector(".widget-pin")'), false);
         assert.equal(await page.run('!!document.querySelector(".widget-vehicle svg")'), false);
+        assert.equal(await page.run(preview + '.layout.upperScale'), 1.1);
+        assert.equal(await page.run('document.querySelector(".widget-fields-fold").open'), size !== 'medium');
+        const all = ['tires', 'doors', 'temperature', 'mileage'];
+        assert.deepEqual(await page.run(preview + '.layout.fields'), size === 'large' ? all : []);
+        const visible = () => page.run('Array.from(document.querySelectorAll(".widget-field [aria-checked=true]"), el=>el.parentElement.dataset.field)');
+        if (size === 'medium') await page.click('.widget-fields-fold > summary');
+        assert.equal(await page.run('document.querySelectorAll(".widget-field").length'), 4);
+        if (size === 'large') {
+          await page.click('[data-field=doors] [role=checkbox]');
+          await page.click('[data-field=temperature] .widget-grip');
+          await page.click('[aria-label=上移车温]');
+          const fields = ['temperature', 'tires', 'mileage'];
+          assert.deepEqual(await visible(), fields);
+          await page.click('.widget-scale-fold > summary');
+          assert.equal(await page.run('document.querySelector(".widget-fields")'), null);
+          for (const [label, value] of [['上下比例', 73], ['按钮缩放', 125]]) {
+            await page.run(`(() => {
+              const input = document.querySelector('.widget-scale input[aria-label="${label}"]');
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${value});
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+          }
+          for (let i = 0; i < 50 && !await page.run('window.publishedLayouts?.large.buttonScale === 1.25'); i++) await wait(50);
+          const adjusted = { upperScale: 1.1, upperRatio: 73, buttonScale: 1.25, fields };
+          assert.deepEqual(await page.run(preview + '.layout'), adjusted);
+          assert.deepEqual(await page.run('window.publishedLayouts.large'), adjusted);
+          assert.deepEqual(await page.run('JSON.parse(localStorage.getItem("leapmore.widget.layouts")).large'), adjusted);
+          assert.equal(await page.run('window.publishedLayouts.medium.buttonScale'), 1);
+          assert.deepEqual(await page.run('window.publishedLayouts.medium.fields'), ['doors', 'temperature']);
+          await page.click('.widget-scale .link');
+          assert.deepEqual(await page.run('JSON.parse(localStorage.getItem("leapmore.widget.layouts")).large'),
+            { upperScale: 1, upperRatio: 79, buttonScale: 1, fields });
+          await page.click('.widget-fields-fold > summary');
+          for (const key of fields) await page.click('[data-field=' + key + '] [role=checkbox]');
+          assert.deepEqual(await visible(), []);
+          assert.deepEqual(await page.run('JSON.parse(localStorage.getItem("leapmore.widget.layouts")).large.fields'), []);
+          await page.click('.widget-editor details[open] .link');
+          assert.deepEqual(await visible(), all);
+        } else {
+          for (const key of ['doors', 'temperature']) await page.click('[data-field=' + key + '] [role=checkbox]');
+          assert.deepEqual(await visible(), ['doors', 'temperature']);
+          if (size === 'small') {
+            await page.click('.widget-editor details[open] .link');
+            assert.deepEqual(await visible(), []);
+          }
+        }
+      }
+      // The same preview can be paged with the accessible size control.
+      await page.run('document.querySelector(".widget-dots input").focus()');
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+      await shown(page, '.widget-desktop[data-size=large]');
+      for (const width of [353, 390]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+        await expectPreview(page, 'large');
+        assert.equal(await page.run('document.querySelector(".widget-dots input").getAttribute("aria-valuetext")'), '大号');
       }
       await page.run('location.hash = "/mine"');
       const fromMine = '.mine-page a[href$="/widgets?from=mine"]';

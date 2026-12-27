@@ -185,7 +185,7 @@ async function access(origin: string, vault: Vault, deadline: number): Promise<s
 
 // The JS worker receives the result envelope only. Credentials stay in the native vault.
 export async function sendBackend(raw: string, target: string[], session: string, vault: Vault,
-  deadline: number, valid: () => Promise<boolean>): Promise<string> {
+  deadline: number, valid: () => Promise<boolean>, purpose: string = 'widget'): Promise<string> {
   let lan = false;
   let studio = false;
   try {
@@ -212,11 +212,13 @@ export async function sendBackend(raw: string, target: string[], session: string
     }
     if (target[0] !== connection.accountScope ||
         target[0] !== 'backend:' + encodeURIComponent(connection.instanceId) + ':' + encodeURIComponent(connection.deviceId) ||
-        !['vehicles', 'state', 'control/submit', 'control/status'].includes(req.operation) ||
+        !(purpose === 'recording' ? req.operation === 'state' :
+          purpose === 'key' ? ['bluetooth/complete', 'bluetooth/status', 'bluetooth/authorize'].includes(req.operation) :
+          purpose === 'widget' && ['vehicles', 'state', 'control/submit', 'control/status'].includes(req.operation)) ||
         (req.operation === 'vehicles' ? Object.keys(req.params).length !== 0 : req.params['vehicle_ref'] !== target[1]) ||
         (req.operation === 'control/submit' && req.params['vin'] !== target[2])) return denied;
     const cars = connection.vehicles.filter(car => car.id === target[1] && car.vin === target[2]);
-    if (cars.length !== 1 || cars[0].grants.control !== true) return denied;
+    if (cars.length !== 1 || (purpose === 'recording' ? cars[0].grants.mileage !== true : cars[0].grants.control !== true)) return denied;
     const expires = cars[0].shareExpiresAt ?? 0;
     if (cars[0].shared && expires !== 0 && (!Number.isFinite(expires) || expires <= Date.now())) return denied;
     const ha = connection.kind === 'ha';
@@ -253,13 +255,16 @@ export async function sendBackend(raw: string, target: string[], session: string
     if (reply.error) {
       const code = reply.error.code;
       if (typeof code !== 'string' || !['unauthorized', 'forbidden', 'history_only', 'vehicle_unavailable', 'upstream_auth', 'stale_state',
-        'expired', 'pin_rejected', 'pin_unset', 'pin_locked', 'rate_limited', 'conflict', 'unsupported'].includes(code)) return '';
+        'expired', 'pin_rejected', 'pin_unset', 'pin_locked', 'rate_limited', 'conflict', 'unsupported', 'invalid_format',
+        'binding_mismatch', 'bluetooth_signature', 'bluetooth_address'].includes(code)) return '';
       const error: Envelope = { error: { code: code } };
       return JSON.stringify(error);
     }
     if (response.status === 401) return ha ? haFailure : '{"error":{"code":"unauthorized"}}';
     if (response.status < 200 || response.status >= 300 || reply.result === undefined) return studio ? unavailable : '';
-    const envelope: Envelope = { result: project(req, reply.result, target) };
+    // Native recording and issuance have their own strict decoders. A card
+    // may only see the narrow, location-free widget projection.
+    const envelope: Envelope = { result: purpose === 'widget' ? project(req, reply.result, target) : reply.result };
     return JSON.stringify(envelope);
   } catch { return lan || studio ? unavailable : ''; }
 }

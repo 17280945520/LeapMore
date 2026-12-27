@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import type { QueryClient } from '@tanstack/react-query';
+import { datasetTransaction, readDataset, saveDatasets } from '../localDatabase';
 import { sha256Hex } from './liveCrypto';
 
 const cacheVersion = 'cloud3d-v6';
@@ -23,10 +24,47 @@ export async function writeModelCache<T>(operation: () => Promise<T>, signal?: A
   finally { writes.delete(write); }
 }
 
+// ArkWeb has no Capacitor file URL mapping for the downloaded viewer. Use
+// the same opaque iframe as the browser, backed by the app's IndexedDB so
+// it also works on devices without the Cache Storage API.
+const harmonyPrefix = (id = '') => cacheVersion + ':' + (id ? id + ':' : '');
+const harmonyRange = (id?: string) => IDBKeyRange.bound(harmonyPrefix(id), harmonyPrefix(id) + '\uffff');
+
+function removeHarmonyFiles(id?: string) {
+  return datasetTransaction<boolean>('readwrite', (store, finish) => {
+    const range = harmonyRange(id);
+    const count = store.count(range);
+    count.onsuccess = () => finish(count.result > 0);
+    store.delete(range);
+  });
+}
+
+function harmonyModelCache(id: string, signal?: AbortSignal) {
+  const prefix = harmonyPrefix(id);
+  return {
+    async match(url: URL | Request) {
+      const blob = await readDataset<Blob>(prefix + (url instanceof URL ? url.href : url.url));
+      return blob && new Response(blob);
+    },
+    async put(url: URL, response: Response) {
+      await saveDatasets([[prefix + url.href, await response.blob()]], signal);
+    },
+    keys: () => datasetTransaction<Request[]>('readonly', (store, finish) => {
+      const keys = store.getAllKeys(harmonyRange(id));
+      keys.onsuccess = () => finish(keys.result.map(key => new Request(String(key).slice(prefix.length))));
+    }, signal),
+  };
+}
+
 export async function openWebModelCache(id: string, signal?: AbortSignal, readOnly = false) {
-  if (!globalThis.caches) throw new Error('当前浏览器无法缓存 3D 素材。');
   const base = new URL('cloud/' + id + '/', modelViewerRoot());
   const urlFor = (file: string) => new URL(file.split('/').map(encodeURIComponent).join('/'), base);
+  if (Capacitor.getPlatform() === 'openharmony') {
+    const cache = harmonyModelCache(id, signal);
+    if (readOnly && !await cache.match(urlFor('manifest.json'))) throw new Error('缓存车模已清理。');
+    return { base, cache, urlFor };
+  }
+  if (!globalThis.caches) throw new Error('当前浏览器无法缓存 3D 素材。');
   const name = webCacheName(id);
   const cache = await writeModelCache(async () => {
     if (readOnly && !await caches.has(name)) throw new Error('缓存车模已清理。');
@@ -63,6 +101,13 @@ async function removeModelFiles(vehicleId?: string) {
   const id = vehicleId ? await modelCacheId(vehicleId) : undefined;
   if (Capacitor.isNativePlatform()) {
     const paths = id ? [nativeModelPath(id)] : [cacheVersion, 'cloud3d2'];
+    if (Capacitor.getPlatform() === 'openharmony') {
+      let removed = await removeHarmonyFiles(id);
+      // Older builds may also have left a partial native download. Serialize
+      // calls because the Harmony filesystem bridge has one pending callback.
+      for (const path of paths) removed = await removeNativeDirectory(path) || removed;
+      return removed;
+    }
     const removed = await Promise.allSettled(paths.map(removeNativeDirectory));
     if (removed.some(result => result.status === 'rejected')) throw new Error('无法清理车模缓存。');
     return removed.some(result => result.status === 'fulfilled' && result.value);
@@ -101,6 +146,18 @@ export async function cloud3DCacheBytes() {
       return total;
     }
     let total = 0;
+    if (Capacitor.getPlatform() === 'openharmony') {
+      total = await datasetTransaction<number>('readonly', (store, finish) => {
+        let bytes = 0;
+        const rows = store.openCursor(harmonyRange());
+        rows.onsuccess = () => {
+          const row = rows.result;
+          if (!row) return finish(bytes);
+          bytes += (row.value as Blob).size;
+          row.continue();
+        };
+      });
+    }
     for (const root of [cacheVersion, 'cloud3d2']) {
       try { total += await size(root); }
       catch (error) {

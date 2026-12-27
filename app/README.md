@@ -6,7 +6,7 @@ LeapMore 使用 React、TypeScript 和 Vite。Android 与 iOS 使用 Capacitor�
 
 [魔搭免上传部署](../README.md#魔搭免上传部署) · [打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend) · [直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
 
-0.2.2 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[功能验收表](../docs/backend-feature-matrix.md)包含独立服务、隔离 HA、模拟车型以及原生平台的复测入口。[蓝牙专项](../docs/backend-bluetooth.md)说明设备限制。
+0.2.3 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
 
 ## 安装依赖和本地预览
 
@@ -75,7 +75,13 @@ sh scripts/build-harmony-openssl.sh /path/to/openssl-3.5.4.tar.gz /path/to/ohos-
 LEAPMORE_OHOS_OPENSSL_DIR=/path/to/ohos-openssl pnpm native:harmony
 ```
 
+蓝牙钥匙使用与 iOS 一致的 VehicleSM 和 GmSSL 版本。同步脚本按 `scripts/ios-gmssl.rb` 中固定的版本号和 SHA-256 检查 `ios/App/` 或 `openharmony/` 下的 `gmssl-<版本号>.tar.gz`，缺失时下载并校验。定位、手机采集和蓝牙驱动的源码在 `native/harmony/`。请修改源码后再同步，生成的工程会被覆盖。
+
 在 DevEco Studio 打开生成的 `app/openharmony` 工程，安装模块依赖，以 release 模式构建 HAP。分发前从 `app/` 执行 `node scripts/harmony-release-paths.mjs /path/to/release.hap`，检查安装包是否带有构建机的个人目录路径。
+
+在 `app/` 运行 `node --experimental-strip-types --test tests/harmony-*.test.ts` 检查后台采集、蓝牙状态机和鸿蒙原生接口。默认使用模拟设备，指定 `LEAPMORE_TEST_NATIVE_CIPHER` 为本地测试用的 Node 原生模块绝对路径即可复用 C++ 适配器。还需在签名安装后检查熄屏采集、蓝牙权限及连接、桌面卡片和文件保存。实车验证前请准备实体钥匙。
+
+要验证后端授权回执，沿用 `test:pair` 的 `LEAPMORE_SERVICE_ROOT` 和 `LEAPMORE_PYTHON`，运行 `node --experimental-strip-types tests/harmony-key-parity.mjs`。此测试使用后端的模拟车辆和一次性测试身份，禁用网络，不会开通真实钥匙。
 
 ## 同一版本只更新一个平台
 

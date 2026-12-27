@@ -9,9 +9,13 @@ struct WidgetCard {
   @LocalStorageProp('dimension') dimension: number = 2;
   @LocalStorageProp('fontScale') fontScale: number = 1;
   @LocalStorageProp('upperScale') upperScale: number = 1;
+  @LocalStorageProp('upperRatio') upperRatio: number = 0;
+  @LocalStorageProp('buttonScale') buttonScale: number = 1;
+  @LocalStorageProp('fields') fields: string[] = [];
   @LocalStorageProp('vehicleName') vehicleName: string = '';
   @LocalStorageProp('vehicleArt') vehicleArt: string = '';
   @LocalStorageProp('simulated') simulated: boolean = false;
+  @LocalStorageProp('mapImage') mapImage: string = '';
   @LocalStorageProp('canLocate') canLocate: boolean = false;
   @LocalStorageProp('reportTime') reportTime: string = '';
   @LocalStorageProp('tireBars') tireBars: string[] = [];
@@ -51,10 +55,14 @@ struct WidgetCard {
       dimension: this.dimension,
       fontScale: this.fontScale,
       upperScale: this.upperScale,
+      upperRatio: this.upperRatio,
+      buttonScale: this.buttonScale,
+      fields: this.fields,
       vehicleName: this.vehicleName,
       vehicleArt: this.vehicleArt,
       simulated: this.simulated,
       canLocate: this.canLocate,
+      mapImage: this.mapImage,
       reportTime: this.reportTime,
       tireBars: this.tireBars,
       tireAlert: this.tireAlert,

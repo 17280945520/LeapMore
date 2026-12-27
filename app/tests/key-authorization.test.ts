@@ -55,6 +55,18 @@ function setup(purpose: 'enroll' | 'continue' = 'enroll') {
   return { begin, saved, target, vehicle, controller, approval, settings, driver, client, calls, execute };
 }
 
+test('a cloud signature indication keeps the outcome unconfirmed and never sends a second request', async () => {
+  for (const [code, message] of [
+    ['bluetooth_signature', /签名校验异常.*待确认/], ['delivery_unknown', /待确认.*勿重复申请/],
+    ['conflict', /重新检查状态/], ['forbidden', /未获授权/],
+  ] as const) {
+    const s = setup();
+    s.driver.finishAuthorization = async () => { s.calls.push('finish'); throw { code, body: 'private' }; };
+    await assert.rejects(s.execute(), message);
+    assert.deepEqual(s.calls, ['begin', 'approve', 'finish', 'cancel']);
+  }
+});
+
 test('only a vehicle with a current grant and separate native issuer support can offer enrollment', async () => {
   const provider = { async bluetoothStatus() { return status; } };
   const signal = new AbortController().signal;

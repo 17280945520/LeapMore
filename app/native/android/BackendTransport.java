@@ -350,7 +350,10 @@ final class BackendTransport {
 
     private static void checkError(JSONObject reply) throws Exception {
         if (reply != null && reply.optJSONObject("error") != null) {
-            String code = reply.getJSONObject("error").optString("code");
+            JSONObject error = reply.getJSONObject("error");
+            String code = error.optString("code");
+            if ("delivery_unknown".equals(code) && "bluetooth_signature".equals(error.opt("reason")))
+                throw new Failure("bluetooth_signature");
             throw new Failure(code.matches("unauthorized|upstream_auth|forbidden|history_only|vehicle_unavailable|stale_state|" +
                 "pin_locked|pin_unset|pin_rejected|rate_limited|invalid_format|unsupported|delivery_unknown|conflict|expired|bluetooth_address|binding_mismatch") ?
                 code : "unavailable");

@@ -19,10 +19,8 @@ import type { Vehicle } from '../../data/types';
 
 import { quickClimatePreset } from '../../data/cloud/climatePresets';
 
-const slots = {
-  prepare: '一键备车', 'climate-on': '开启空调', 'climate-off': '关闭空调', 'lock-only': '锁车', find: '鸣笛寻车', 'window-close': '关闭车窗', 'window-vent': '车窗通风',
-  'climate-cool': '极速降温', 'climate-heat': '极速升温', 'climate-vent': '快速除味', 'climate-def': '风挡除霜', 'prepare-2': '一键备车 2',
-} as const;
+import slots from '../../platform/quickSlots.json';
+
 type Slot = keyof typeof slots;
 const groups = [
   { title: '备车', slots: ['prepare', 'prepare-2'] },
@@ -37,6 +35,13 @@ const supportsSlot = (slot: Slot, car: Vehicle) => !slot.startsWith('window-') |
 type Bindings = Partial<Record<Slot, string>>;
 const bindingKey = 'quick-control-bindings';
 const changed = 'quick-controls-changed';
+
+export function launcherShortcutPath(action: string) {
+  if (!validSlot(action)) return;
+  return readSetting<Bindings>(bindingKey, {})[action]
+    ? '/quick-action?from=launcher&action=' + action
+    : '/quick-controls?slot=' + action;
+}
 
 function useQuickTargets() {
   const m = useModelContext();
@@ -145,6 +150,7 @@ export function QuickControlSettings() {
   const { state } = useLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const harmony = Capacitor.getPlatform() === 'openharmony';
   const editing = params.get('slot');
   const [bindings, setBindings] = useState(() => readSetting<Bindings>(bindingKey, {}));
   const [notice, setNotice] = useState('');
@@ -158,13 +164,16 @@ export function QuickControlSettings() {
     setParams(next, { replace: !slot, state: slot ? { ...state, quickControlDialog: true } : state });
   }
   function bind(slot: Slot, id: string) {
-    const next = { ...readSetting<Bindings>(bindingKey, {}), [slot]: id };
+    const next = { ...readSetting<Bindings>(bindingKey, {}) };
+    if (id) next[slot] = id;
+    else delete next[slot];
     saveSetting(bindingKey, next);
     setBindings(next);
     window.dispatchEvent(new Event(changed));
   }
   if (ios) return <ControlCenterGuide back={back} />;
   return <SettingsPage title="快捷方式" back={back}>
+    {harmony && <p className="tiny muted">选择操作并绑定车辆或备车预设。长按桌面上的 LeapMore 图标，选择快捷方式，在 App 内确认操作。可显示的数量由桌面决定。</p>}
     {groups.map(group => <Section key={group.title} title={group.title}>{group.slots.map(slot => {
       const car = cars.find(car => car.writable && supportsSlot(slot, car.car) &&
         (prepareSlot(slot) ? car.presets.some(p => p.id === bindings[slot]) : car.id === bindings[slot]));
@@ -172,7 +181,7 @@ export function QuickControlSettings() {
       return <Row list key={slot} title={slots[slot]} sub={car ? [car.title, preset?.title].filter(Boolean).join(' · ') : '选择绑定车辆'}
         icon={controlIcon(slot)} onClick={() => { setNotice(''); editSlot(slot); }} />;
     })}</Section>)}
-    <p className="tiny muted">系统快捷设置磁贴使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
+    <p className="tiny muted">{harmony ? '快捷方式' : '系统快捷设置磁贴'}使用绑定车辆的密码设置。可在「桌面卡片与快捷方式」为车辆开启「快捷方式免密码控车」。</p>
     {notice && <p role="status">{notice}</p>}
     {validSlot(editing) && <Sheet title={slots[editing]} close={() => editSlot()} showClose>
       {availableCars.length === 0 && <p>{!cars.length ? '请先登录并添加车辆。' :
@@ -181,7 +190,11 @@ export function QuickControlSettings() {
         {car.presets.length === 0 && <p>请先为这辆车创建备车预设。</p>}
         {car.presets.map(p => <Row key={p.id} icon="spark" title={p.title} right={bindings[editing] === p.id ? '已绑定' : undefined} onClick={() => bind(editing, p.id)} />)}
       </Section> : <Row key={car.id} icon="car" title={car.title} right={bindings[editing] === car.id ? '已绑定' : undefined} onClick={() => bind(editing, car.id)} />)}
-      {availableCars.some(car => prepareSlot(editing) ? car.presets.some(p => p.id === bindings[editing]) : car.id === bindings[editing]) && <button className="btn secondary" onClick={async () => {
+      {harmony && bindings[editing] && <>
+        <button className="btn accent" onClick={() => editSlot()}>完成</button>
+        <button className="btn secondary" onClick={() => { bind(editing, ''); editSlot(); }}>解除绑定</button>
+      </>}
+      {!harmony && availableCars.some(car => prepareSlot(editing) ? car.presets.some(p => p.id === bindings[editing]) : car.id === bindings[editing]) && <button className="btn secondary" onClick={async () => {
         try { setNotice(await widgetBridge.addTile(editing)); } catch { setNotice('可在系统快捷设置的编辑面板添加磁贴。'); }
         editSlot();
       }}>添加到快捷设置</button>}
@@ -196,8 +209,10 @@ export function QuickAction() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const handled = useRef(false);
-  const slot = params.get('action'), id = params.get('target');
-  const car = validSlot(slot) && cars.find(car => car.writable && (prepareSlot(slot) ? car.presets.some(p => p.id === id) : car.id === id));
+  const slot = params.get('action');
+  const id = Capacitor.getPlatform() === 'openharmony' && validSlot(slot)
+    ? readSetting<Bindings>(bindingKey, {})[slot] : params.get('target');
+  const car = validSlot(slot) && cars.find(car => car.writable && supportsSlot(slot, car.car) && (prepareSlot(slot) ? car.presets.some(p => p.id === id) : car.id === id));
   const preset = car && car.presets.find(p => p.id === id)?.preset;
   const launch = useLocation().key;
   const checkPower = m.live && !!car && car.car.id === m.vehicleId &&

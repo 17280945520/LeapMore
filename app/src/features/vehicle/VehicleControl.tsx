@@ -10,7 +10,7 @@ import { Icon } from '../../ui/Icon';
 import { AppBar, Row, Section, Sheet } from '../../ui/components';
 import { useModelContext } from '../context';
 import { ControlNotice } from './commands';
-import { VehicleShortcuts, useVehicleControls } from './controls';
+import { useVehicleControls } from './controls';
 import { initialPresets, PresetEditor, presetSummary, loadPreparationPresets } from './PreparationPresets';
 import { PreparationSchedules } from './PreparationSchedules';
 import { SentryControl } from './Sentry';
@@ -112,7 +112,6 @@ function ControlPanel({ scope, bluetooth, close }: { scope: string; bluetooth: V
         {m.cabin.action(120) && <button type="button" disabled={!!cmd.reason('find')} onClick={cmd.find}>
           鸣笛寻车<Icon name="chevron" size={16} /></button>}
       </div>
-      <VehicleShortcuts compact />
     </Sheet>;
   }
   return <div className="page no-nav vehicle-controls">

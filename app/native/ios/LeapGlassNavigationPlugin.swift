@@ -6,7 +6,10 @@ import WebKit
 final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "LeapGlassNavigationPlugin"
     let jsName = "LeapGlassNavigation"
-    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "preview", returnType: CAPPluginReturnPromise)
+    ]
     private var systemTabBar: SystemGlassTabBar?
 
     @objc func update(_ call: CAPPluginCall) {
@@ -42,6 +45,31 @@ final class LeapGlassNavigationPlugin: CAPPlugin, CAPBridgedPlugin {
             tabBar.overlay.accessibilityElementsHidden = blocked
             tabBar.update(selected: selected, dark: call.getBool("dark") == true, tint: call.getInt("tint"))
             call.resolve(["system": true])
+        }
+    }
+
+    // Only the UIKit bar is missing from the DOM. Do not capture the web view.
+    @objc func preview(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let overlay = self?.systemTabBar?.overlay, !overlay.isHidden,
+                  let bar = overlay.tabBar, !bar.isHidden, !overlay.bounds.isEmpty else {
+                call.resolve()
+                return
+            }
+            let top = max(0, bar.convert(bar.bounds, to: overlay).minY - 12)
+            let size = CGSize(width: overlay.bounds.width, height: overlay.bounds.height - top)
+            guard size.height > 0, size.height < 180 else { call.resolve(); return }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = min(2, overlay.traitCollection.displayScale)
+            var rendered = false
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.translateBy(x: 0, y: -top)
+                bar.traitCollection.performAsCurrent {
+                    rendered = overlay.drawHierarchy(in: overlay.bounds, afterScreenUpdates: true)
+                }
+            }
+            guard rendered, let data = image.pngData() else { call.resolve(); return }
+            call.resolve(["image": data.base64EncodedString(), "height": size.height])
         }
     }
 
@@ -92,7 +120,8 @@ private final class SystemGlassTabBar: NSObject, UITabBarControllerDelegate {
             UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
-        controller.overrideUserInterfaceStyle = dark ? .dark : .light
+        overlay.overrideUserInterfaceStyle = dark ? .dark : .light
+        controller.overrideUserInterfaceStyle = overlay.overrideUserInterfaceStyle
         if controller.selectedIndex != selected {
             controller.selectedIndex = selected
         }

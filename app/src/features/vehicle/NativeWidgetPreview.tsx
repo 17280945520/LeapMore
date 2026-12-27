@@ -1,16 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WidgetLayouts, WidgetSize, WidgetTuning } from './widgetLayout';
 import { focusManager } from '@tanstack/react-query';
 import { widgetBridge, type WidgetImage, type WidgetRender } from '../../platform/widgets';
 
 // Render only the current request. Keep the preceding frame during a slider drag,
 // never between different vehicles, permission scopes or widget families.
-export function NativeWidgetPreview({ options, space }: { options: WidgetRender; space: number }) {
+export function NativeWidgetPreview({ options, space, maxHeight, active: selected }: {
+  options: WidgetRender; space: number; maxHeight: number; active: boolean;
+}) {
   const [frame, setFrame] = useState<WidgetImage>();
   const [failed, setFailed] = useState(false);
   const [revision, refresh] = useState(0);
-  const request = JSON.stringify(options);
+  // Preload the neighbours after the page transition. An edit to one size
+  // must not ask the native bridge to render the other sizes on every tick.
+  const request = selected || !frame ? JSON.stringify(options) : '';
   useEffect(() => focusManager.subscribe(active => { if (active) refresh(n => n + 1); }), []);
   useEffect(() => {
+    if (!request) return;
     let active = true;
     const timer = window.setTimeout(async () => {
       try {
@@ -22,35 +28,37 @@ export function NativeWidgetPreview({ options, space }: { options: WidgetRender;
       } catch {
         if (active) { setFrame(undefined); setFailed(true); }
       }
-    }, 85);
+    }, selected ? 85 : 440);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [request, revision]);
+  }, [request, revision, selected]);
   const { width, height } = frame ?? options;
-  const displayWidth = Math.min(space, width);
+  const displayWidth = Math.min(space, width, options.custom ? width : maxHeight * width / height);
   return <div className="widget-native">
     {failed ? <button className="link" type="button" onClick={() => { setFailed(false); refresh(n => n + 1); }}>预览加载失败，点此重试</button> :
       <div className="widget-frame" style={{ width: displayWidth, height: displayWidth * height / width }}>
         {frame ? <img src={frame.image} alt="桌面预览" draggable={false} /> : <span className="tiny muted">正在生成预览…</span>}
       </div>}
-    {frame && !options.custom && <small>{frame.actual ? '桌面尺寸' : '参考尺寸'} · {Math.round(width)} × {Math.round(height)}</small>}
   </div>;
 }
 
-export function WidgetScale({ scale, change, save }: {
-  scale: number; change: (value: number) => void; save: (value: number) => void;
-}) {
-  // Commit once after dragging instead of scheduling a desktop refresh per frame.
-  useEffect(() => {
-    const timer = window.setTimeout(() => save(scale), 350);
-    return () => window.clearTimeout(timer);
-  }, [save, scale]);
-  const percent = Math.round(scale * 100);
-  return <div className="widget-scale">
-    <label htmlFor="widget-scale">上半部分缩放</label>
-    <output htmlFor="widget-scale">{percent}%</output>
-    <button type="button" className="link" disabled={percent === 100} onClick={() => { change(1); save(1); }}>重置</button>
-    <input type="range" min="85" max="115" step="5" id="widget-scale" value={percent}
-      aria-valuetext={percent + '%'} onChange={e => change(Number(e.target.value) / 100)}
-      onPointerUp={e => save(Number(e.currentTarget.value) / 100)} onBlur={() => save(scale)} />
-  </div>;
+// Keep the preview live while dragging. Publish once on release, including
+// keyboard edits and navigation away before the debounce interval expires.
+export function useWidgetLayouts(initial: WidgetLayouts, save: (next: WidgetLayouts) => void) {
+  const [layouts, setLayouts] = useState(initial);
+  const pending = useRef<WidgetLayouts>();
+  const timer = useRef<number>();
+  const commit = useCallback(() => {
+    window.clearTimeout(timer.current);
+    if (pending.current) save(pending.current);
+    pending.current = undefined;
+  }, [save]);
+  useEffect(() => commit, [commit]);
+  function change(size: WidgetSize, tuning: WidgetTuning) {
+    const next = { ...layouts, [size]: tuning };
+    setLayouts(next);
+    pending.current = next;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(commit, 350);
+  }
+  return { layouts, change, commit };
 }

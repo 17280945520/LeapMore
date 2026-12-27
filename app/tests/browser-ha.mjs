@@ -16,6 +16,14 @@ async function fill(sel,value,select=false){
 }
 async function text(pattern,timeout=6500){const end=Date.now()+timeout;let body=''; while(Date.now()<end){body=await b.run('document.body.innerText'); if(pattern.test(body)) return body; await wait(130);} throw new Error('expected '+pattern+' on '+body.slice(0,900));}
 async function route(path){await b.run('location.hash='+JSON.stringify(path));await wait(220);}
+async function waitForRoute() {
+  // Attribution appears at the start of the map reveal. The route follows it.
+  for (let i = 0; i < 100; i++) {
+    if (await b.run('document.querySelectorAll(".amap-route circle").length >= 2')) return;
+    await wait(75);
+  }
+  assert.fail('地图加载后未显示行程起终点');
+}
 async function choosePeriod(label) {
   await b.click('.record-range-toggle');
   await b.run(`[...document.querySelectorAll('.range-menu button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
@@ -147,6 +155,8 @@ try{
  assert.equal(await b.run('document.querySelector("dialog[open]")'),null);
  await mode('slow-track');
  await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
+ assert.equal(await b.run('document.querySelectorAll(".trip-info .tm").length'), 3);
+ await b.click('.trip-metrics-handle');
  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-metrics-row:first-child dd b')].map(el => el.textContent)"), ['286', '266', '50.0']);
  const placeholder = await b.run(`(() => {
    const placeholder = document.querySelector('.trip-map-placeholder');
@@ -162,6 +172,7 @@ try{
  assert.ok(placeholder.fullScreen, '轨迹未到达时就使用全屏底图');
  assert.ok(placeholder.light > placeholder.dark, JSON.stringify(placeholder));
  await text(/© 高德地图/);
+ await waitForRoute();
  assert.equal(await b.run("document.querySelector('.amap-trip .amap-bar')"),null);
  assert.deepEqual(await b.run(`['.amap-view','.record-stack','.trip-legs','.trip-leg:last-child'].map(sel => { const el = document.querySelector(sel); return [el.offsetTop,el.offsetWidth,el.offsetHeight]; })`), placeholder.layout);
  assert.ok(await b.run(`(() => {
@@ -171,12 +182,14 @@ try{
    const original = labels.map(label => label.textContent);
    try {
      return labels.length === 2 && labels.every(label => {
-       label.textContent = '长地址测试'.repeat(12);
-       label.scrollLeft = 10;
-       return label.scrollLeft > 0 && panel.getBoundingClientRect().top === before;
+       const reserved = label.closest('.trip-leg-body').clientHeight;
+       const lines = 2 * parseFloat(getComputedStyle(label).lineHeight);
+       label.textContent = '长地址测试'.repeat(5);
+       return reserved === lines && label.clientHeight === lines && label.scrollWidth <= label.clientWidth &&
+         label.scrollHeight === lines && panel.getBoundingClientRect().top === before;
      });
    } finally { labels.forEach((label, index) => { label.textContent = original[index]; }); }
- })()`), '起终点先后解析成长地址时，面板固定且地址可横向查看');
+ })()`), '起终点先后解析成长地址时，面板位置固定且各自预留两行');
  assert.ok(await b.run(`(() => {
    const dots = [...document.querySelectorAll('.trip-legs .leg-dot')];
    const markers = [...document.querySelectorAll('.amap-route circle')];
@@ -203,7 +216,11 @@ try{
  await checkReadout({ '电量':'59%', 电池温度:'暂无', 定位:'暂无定位' });
  assert.equal(await b.run("document.querySelector('.amap-route-cursor')"),null);
  await b.run("document.querySelector('.amap-view').scrollIntoView({block:'center'})");
- const blankMap = await b.run(`(() => {const r=document.querySelector('.amap-view').getBoundingClientRect();return {x:r.left+12,y:r.bottom-12};})()`);
+ const blankMap = await b.run(`(() => {
+   const r = document.querySelector('.trip-map-layout .location-window').getBoundingClientRect();
+   return {x:r.left + 12, y:r.top + 16};
+ })()`);
+ assert.ok(await b.run(`document.elementFromPoint(${blankMap.x}, ${blankMap.y}).matches('.amap-drag')`));
  await tap(blankMap); await wait(120);
  assert.equal(await b.run("document.querySelector('.sample-readout').dataset.sampleAt"),firstSample);
  await b.run("document.querySelector('.amap-drag').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))");
@@ -214,8 +231,7 @@ try{
  const zoom = () => b.run('Number(document.querySelector(".amap-view").dataset.mapZoom)');
  const zoomBefore = await zoom();
  const firstPoint = await b.run(`(() => {
-   const map = document.querySelector('.amap-drag');
-   map.scrollIntoView({block:'center'});
+   const map = document.querySelector('.trip-map-layout .location-window');
    const box = map.getBoundingClientRect();
    return {x:box.left + box.width * .45, y:box.top + box.height / 2};
  })()`);
@@ -268,6 +284,7 @@ try{
  await text(/36\.2\s*kWh[\s\S]*2 次/);
  await route('/charges/ha-charge-older-dc'); await text(/20\.0\s*kWh/);
  await route('/trips/ha-trip-ledger-test'); await text(/10\.0\s*km/);
+ await waitForRoute();
  assert.ok(await b.run('!!document.querySelector(".amap-route circle")'), '关闭同步后可离线读取已经查看过的轨迹');
  await mode('normal'); await route('/records-source');
  assert.ok(await b.run(checked(syncSwitch, false)));
@@ -279,13 +296,14 @@ try{
  assert.deepEqual(await summaryLayout(), chargeLayout);
  assert.deepEqual(await b.run(`[...document.querySelectorAll('.record-summary-metrics dt')].map(el => el.textContent)`), ['平均单段', '平均用时', '百公里能耗']);
  const showChargeData = async () => {
-   await text(/充电数据与费用/);
+   await text(/充电详情/);
    // The HA session restores the charge and its samples after the shell has mounted.
    for (let i = 0; i < 70 && !await b.run('!!document.querySelector(".record-face-switch")'); i++) await wait(90);
    if (await b.run('!!document.querySelector(".record-stack[data-active=chart]")')) await b.click('.record-face-switch');
+   await text(/充电数据与费用/);
    await text(/预估电费|实付电费/);
-   assert.ok(await b.run('document.querySelector(".charge-info [aria-label=修改本次电费] svg")?.checkVisibility()'));
    if (await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=false]")')) await b.click('.trip-metrics-handle');
+   assert.ok(await b.run('document.querySelector(".charge-info [aria-label=修改本次电费] svg")?.checkVisibility()'));
    await wait(300);
  };
  await route('/charges/ha-charge-ledger-charge'); await showChargeData(); await text(/平均采样功率/);
@@ -391,9 +409,9 @@ try{
  await route('/records'); assert.equal(await b.run('document.querySelectorAll(".trip-row").length'),1);
  await mode('reset'); await route('/ha'); await click('立即同步'); await wait(700);
  const scope=await stats(); assert.ok(scope.bootstrap>=4&&scope.pull>=2&&scope.membership>=2,JSON.stringify(scope));
- await mode('active-ledger'); await click('立即同步'); await route('/records'); await text(/正在记录行程/);
+ await mode('active-ledger'); await click('立即同步'); await route('/records'); await text(/记录中/);
  assert.equal(await b.run('document.querySelectorAll(".trip-row").length'),1);
- assert.deepEqual(await b.run('[...document.querySelectorAll(".recording dd")].map(e => e.textContent)'), ['47 km/h', '4.5 km']);
+ assert.deepEqual(await b.run('[...document.querySelectorAll(".recording dd")].map(e => e.textContent)'), ['4.5 km', '5 分钟', '47 km/h']);
  await b.run(`(async () => {
    const original = window.fetch;
    window.geocodes = [];
@@ -407,8 +425,8 @@ try{
    window.dispatchEvent(new Event('leapmore-amap-key-changed'));
  })()`);
  await choosePeriod('最近一次');
- await text(/正在记录行程/);
- assert.equal(await b.run('document.querySelector(".record-meta-status").textContent'), '正在记录行程');
+ await text(/记录中/);
+ assert.equal(await b.run('document.querySelector(".trip-progress-header .record-meta-status").textContent'), '记录中');
  assert.match(await b.run('document.querySelector(".trip-info").textContent'), /4.5 km.*实时车速47 km\/h/);
  await text(/最新定位/);
  const latestPosition = () => b.run("document.querySelector('.trip-leg:last-child small, .trip-leg:last-child strong:only-of-type:last-child')?.textContent");
@@ -424,15 +442,19 @@ try{
  assert.match(await latestPosition(), /^\d+\.\d{5}, \d+\.\d{5}$/);
  assert.equal(await b.run('window.geocodes.length'), 2);
  const beforeMove = await latestPosition();
- const pointsBefore = await b.run('document.querySelector(".trip-metrics .tm:last-child dd").textContent');
+ const activePoints = () => b.run(`Array.from(document.querySelectorAll('.trip-metrics .tm'))
+   .find(item => item.querySelector('dt')?.textContent.includes('轨迹点'))?.querySelector('dd b')?.textContent`);
+ const pointsBefore = Number(await activePoints());
+ assert.ok(pointsBefore > 0);
  await mode('moving-ledger');
  // The same detail stays mounted through the regular foreground polls.
  await text(/5\.5\s*km[\s\S]*实时车速\s*51\s*km\/h/, 40000);
  assert.notEqual(await latestPosition(), beforeMove);
- assert.notEqual(await b.run('document.querySelector(".trip-metrics .tm:last-child dd").textContent'), pointsBefore);
+ assert.ok(Number(await activePoints()) > pointsBefore, '移动后轨迹点应增加');
  assert.equal(await b.run('window.geocodes.length'), 2);
  await mode('finished-ledger');
  await text(/终点[\s\S]*测试地址/, 40000);
+ await waitForRoute();
  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-metrics-row:first-child dd b')].map(el => el.textContent)"), ['208', '—', '—']);
  assert.equal(await b.run('window.geocodes.length'), 4);
  assert.ok(await b.run('document.querySelector(".amap-route [aria-label=终点]") !== null'));
@@ -459,9 +481,18 @@ try{
  assert.match(await b.run('document.querySelector(".trip-info").textContent'), /当前电量61.0 %.*充电功率7.4 kW/);
  await choosePeriod('本月');
  await mode('empty-ledger'); await route('/ha'); await click('立即同步'); await text(/已读取 0 条行程 · 0 条充电记录/);
- await route('/records?tab=charges'); await text(/暂无充电记录/);
- assert.equal(await b.run('document.querySelectorAll(".recording").length'),0);
- await route('/records'); await text(/暂无行程记录/);
+ // An empty HA ledger stops active rows but must not erase VIN-local history.
+ for (const path of ['/records?tab=charges', '/records']) {
+   await route(path);
+   const charge = path.includes('charges');
+   await text(charge ? /16\.2\s*kWh/ : /本机历史/);
+   assert.equal(await b.run('document.querySelectorAll(".recording").length'), 0);
+   // Charge rows omit source labels. Verify the saved VIN-local copy directly via the detail link.
+   const links = await b.run('[...document.querySelectorAll(".trip-row")].map(row => row.hash)');
+   assert.equal(links.length, 1);
+   assert.match(links[0], charge ? /^#\/charges\/copy-charge-/ : /^#\/trips\/copy-trip-/);
+   if (!charge) assert.equal(await b.run('document.querySelector(".trip-row .record-source").textContent.trim()'), '· 本机历史');
+ }
  await mode('normal'); await route('/ha'); await click('立即同步'); await text(/已读取 1 条行程 · 1 条充电记录/);
  await mode('offline'); await click('立即同步'); await text(/网络不可用|服务暂不可用|连接中断/,9500);
  await route('/home'); await text(/登录零跑查看实时车况/);
@@ -505,7 +536,7 @@ try{
  await mode('offline'); await click('立即同步'); await text(/网络不可用|服务暂不可用|连接中断/);
  await route('/records'); await checkLatestDay();
  await b.run(`document.querySelector('.trip-row').dispatchEvent(new KeyboardEvent('keydown', {key:'Delete', bubbles:true}))`);
- await text(/仅从本机的行程列表和导出中移除/);
+ await text(/从本机这辆车的行程列表和导出中移除.*其他账号.*服务器上的记录会保留/);
  assert.equal((await stats()).deletes, 0);
  await click('确认删除'); await text(/已从本机删除行程/);
  assert.equal(await b.run('document.querySelectorAll(".trip-row").length'), 0);

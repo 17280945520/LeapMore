@@ -1,9 +1,9 @@
 import { CapacitorPlugin, PluginCall } from 'harmony-capacitor';
-import { abilityAccessCtrl, bundleManager, common, ConfigurationConstant, Permissions } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, shortcutManager, common, ConfigurationConstant, Permissions } from '@kit.AbilityKit';
 import { util, url } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
 import { WidgetValues } from '../widget/WidgetValues';
-import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo, screenLock } from '@kit.BasicServicesKit';
 import { asset } from '@kit.AssetStoreKit';
 import { connection, http, socket } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
@@ -13,6 +13,7 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { access } from '@kit.ConnectivityKit';
+import type { KeyDriver } from './KeyWorker';
 
 function reject(call: PluginCall, message: string): void { call.rejectMessage('LEAPMORE', message); }
 const utf8 = new util.TextEncoder();
@@ -23,19 +24,44 @@ interface DiagnosticEnvironment {
   vpn?: boolean; validated?: boolean; networkInfoError?: number;
 }
 interface AppIconStatus { icon: string; canChange: boolean; }
-interface BluetoothStatus { state: string }
+interface BluetoothStatus { state: string; permission?: string; permissionKind?: string; }
 
+interface BackState { canGoBack: boolean; }
+interface AppFocus { isActive: boolean; }
 export class LeapSettings extends CapacitorPlugin {
+  private handlesBack: boolean | undefined;
+  // undefined leaves fallback handling to the WebView during startup. At
+  // the root return false so the launcher, not old WebView history, wins.
+  handleBack(): boolean | undefined {
+    if (this.handlesBack === undefined || !this.hasListeners('backButton')) return undefined;
+    if (!this.handlesBack) return false;
+    const state: BackState = { canGoBack: false };
+    this.notifyListeners('backButton', state);
+    return true;
+  }
+  pageFocus(active: boolean): void {
+    const state: AppFocus = { isActive: active };
+    this.notifyListeners('appStateChange', state);
+  }
   private readonly context: common.UIAbilityContext;
   constructor(context: common.UIAbilityContext) {
     super();
     this.context = context;
+    this.registerMethod('setBackState', call => {
+      this.handlesBack = call.getBoolean('handled');
+      call.resolve();
+    });
+    this.registerMethod('open', call => {
+      if (call.getString('target') !== 'app') { reject(call, '请进入系统设置'); return; }
+      abilityAccessCtrl.createAtManager().requestPermissionOnSetting(this.context, ['ohos.permission.ACCESS_BLUETOOTH'])
+        .then(() => call.resolve()).catch(() => reject(call, '请在系统设置中为 LeapMore 允许蓝牙权限'));
+    });
     this.registerMethod('diagnosticEnvironment', call => { this.diagnosticEnvironment(call); });
     this.registerMethod('checkBluetooth', call => { this.checkBluetooth(call); });
     this.registerMethod('saveCsv', call => { this.saveText(call); });
     this.registerMethod('saveText', call => { this.saveText(call); });
     this.registerMethod('downloadPackage', call => { this.downloadPackage(call); });
-    this.registerMethod('saveTripFile', call => { this.saveArchive(call); });
+    this.registerMethod('saveTripFile', call => { this.saveTripFile(call); });
     this.registerMethod('saveModelFile', call => { this.saveModelFile(call); });
     this.registerMethod('saveRewardImage', call => {
       this.saveDocument(call, 'LeapMore-微信赞赏码.png', () =>
@@ -59,20 +85,28 @@ export class LeapSettings extends CapacitorPlugin {
   }
 
   private async checkBluetooth(call: PluginCall): Promise<void> {
-    const status: BluetoothStatus = { state: 'unavailable' };
+    const status: BluetoothStatus = { state: 'unavailable', permissionKind: 'nearby' };
     try {
       const permission: Permissions = 'ohos.permission.ACCESS_BLUETOOTH';
       const manager = abilityAccessCtrl.createAtManager();
       const app = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION).appInfo;
       const granted = abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
       if (manager.checkAccessTokenSync(app.accessTokenId, permission) !== granted) {
+        if (!call.getBoolean('request')) {
+          status.state = 'unauthorized';
+          status.permission = 'requestable';
+          call.resolve(status);
+          return;
+        }
         const result = await manager.requestPermissionsFromUser(this.context, [permission]);
         if (result.authResults[0] !== granted) {
           status.state = 'unauthorized';
+          status.permission = 'settings';
           call.resolve(status);
           return;
         }
       }
+      status.permission = 'granted';
       const state = access.getState();
       if (state === access.BluetoothState.STATE_ON || state === access.BluetoothState.STATE_BLE_ON) status.state = 'ready';
       else if (state === access.BluetoothState.STATE_OFF) status.state = 'off';
@@ -196,14 +230,14 @@ export class LeapSettings extends CapacitorPlugin {
     finally { this.downloadingPackage = false; }
   }
 
-  private async saveArchive(call: PluginCall): Promise<void> {
+  private async saveTripFile(call: PluginCall): Promise<void> {
     const name = call.getString('name');
     const token = call.getString('token');
     const bytes = call.getNumber('bytes');
-    if (typeof name !== 'string' || typeof token !== 'string' ||
-      !/^leapmore-archive-[0-9]{8}-[0-9]{6}\.txt$/.test(name) || !/^[0-9a-f]{32}$/.test(token) ||
-      !Number.isSafeInteger(bytes) || bytes <= 0) {
-      reject(call, '档案文件参数无效');
+    const archive = /^leapmore-archive-[0-9]{8}-[0-9]{6}\.txt$/.test(name);
+    const png = /^leapmore-track-[0-9]{8}-[0-9]{6}\.png$/.test(name) && bytes >= 45;
+    if ((!archive && !png) || !/^[0-9a-f]{32}$/.test(token) || !Number.isSafeInteger(bytes) || bytes <= 0) {
+      reject(call, '导出文件参数无效');
       return;
     }
     await this.copyCachedFile(call, name, token, bytes, false);
@@ -232,7 +266,14 @@ export class LeapSettings extends CapacitorPlugin {
       try {
         const info = await fileIo.stat(source.fd);
         if (!info.isFile() || info.size !== bytes) throw new Error('缓存文件无效');
-        if (model) {
+        if (name.endsWith('.png')) {
+          const header = new ArrayBuffer(16);
+          const expected = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+          const read = await fileIo.read(source.fd, header);
+          const bytesRead = new Uint8Array(header);
+          if (read !== expected.length || !expected.every((b, i) => bytesRead[i] === b)) throw new Error('行程图片格式无效');
+          fileIo.lseek(source.fd, 0);
+        } else if (model) {
           const header = new ArrayBuffer(23);
           if (await fileIo.read(source.fd, header) !== header.byteLength ||
             !this.validModelHeader(new DataView(header), bytes, name)) throw new Error('模型文件无效');
@@ -252,7 +293,7 @@ export class LeapSettings extends CapacitorPlugin {
         }
       } finally { await fileIo.close(source); }
       call.resolve(result);
-    } catch { reject(call, model ? '无法保存模型文件' : '无法保存档案文件'); }
+    } catch { reject(call, model ? '无法保存模型文件' : name.endsWith('.png') ? '无法保存行程长图' : '无法保存档案文件'); }
   }
 
   private async saveDocument(call: PluginCall, name: string, contents: () => Uint8Array): Promise<void> {
@@ -353,8 +394,42 @@ async function checkHap(fd: number, size: number): Promise<void> {
   throw new Error('安装包格式异常');
 }
 
+interface SessionKind { kind?: string; lan?: boolean; }
 export class Vault {
+  // Only the two running services opt in to this in-process session. Assets
+  // remain DEVICE_UNLOCKED. Never retain PINs, biometric data or key material.
+  private static running: Set<Vault> = new Set();
+  private session: Map<string, string | undefined> = new Map();
   private context?: common.Context;
+  private static cacheable(key: string): boolean {
+    return key === 'leapmotor-session' || key === 'leapmore-backend' || key === 'ha-credential' ||
+      key.startsWith('state-identity:');
+  }
+  private static changed(key: string): void {
+    if (Vault.cacheable(key)) Vault.running.forEach(vault => { vault.session.delete(key); });
+  }
+
+  async beginRuntime(): Promise<void> {
+    this.endRuntime();
+    Vault.running.add(this);
+    try {
+      // Cache absence too, so mutual exclusion between direct and paired
+      // accounts can still be verified on a locked screen.
+      await this.get('leapmotor-session');
+      const paired = await this.get('leapmore-backend');
+      const connection: SessionKind = paired ? JSON.parse(paired) as SessionKind : {};
+      if (connection.kind === 'ha' && !connection.lan) {
+        await this.get('ha-credential');
+      }
+    } catch {
+      this.endRuntime();
+      throw new Error('请解锁手机后重新开启后台任务');
+    }
+  }
+  endRuntime(): void {
+    Vault.running.delete(this);
+    this.session.clear();
+  }
   constructor(context?: common.Context) { this.context = context; }
 
   private async withLock<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -396,7 +471,13 @@ export class Vault {
     return root ? decoder.decodeToString(root).split(':') : [];
   }
   async get(key: string): Promise<string | undefined> {
-    return this.withLock(key, () => this.read(key));
+    return this.withLock(key, async () => {
+      if (!Vault.running.has(this) || !Vault.cacheable(key)) return this.read(key);
+      if (this.session.has(key) && await screenLock.isScreenLocked()) return this.session.get(key);
+      const value = await this.read(key);
+      if (Vault.running.has(this)) this.session.set(key, value);
+      return value;
+    });
   }
   private async read(key: string): Promise<string | undefined> {
     const info = await this.index(key);
@@ -422,12 +503,14 @@ export class Vault {
     if (count > 200) throw new Error('数据超限');
     for (let i = 0; i < count; i++) await this.put(key + ':' + generation + ':' + i, data.slice(i * 768, (i + 1) * 768));
     await this.put(key, utf8.encodeInto(generation + ':' + count + ':' + data.length));
+    Vault.changed(key);
     await this.dropParts(key, current).catch(() => {});
   }
   async remove(key: string): Promise<void> {
     return this.withLock(key, async () => {
       const current = await this.index(key);
       await this.drop(key);
+      Vault.changed(key);
       await this.dropParts(key, current);
     });
   }
@@ -447,6 +530,16 @@ export class Vault {
 interface VaultValue { value?: string; }
 interface BiometricAvailability { available: boolean; }
 const biometricPrefix = 'remote-control-biometric:';
+let keyDriver: KeyDriver | undefined;
+export function observeVehicleKeys(driver?: KeyDriver): void { keyDriver = driver; }
+function webKey(call: PluginCall): string {
+  const key = call.getString('key');
+  if (!key || key.startsWith('vehicle-key-native-v1')) throw new Error('private');
+  return key;
+}
+function sessionChanged(key: string): void {
+  if (key === 'leapmotor-session' || key === 'leapmore-backend') keyDriver?.reconcile().catch(() => {});
+}
 export class LeapVault extends CapacitorPlugin {
   private vault: Vault;
   private jobs: Promise<void> = Promise.resolve();
@@ -455,17 +548,25 @@ export class LeapVault extends CapacitorPlugin {
     this.vault = new Vault(context);
     this.registerMethod('get', call => this.queue(async () => {
       if (call.getString('key').startsWith(biometricPrefix)) { reject(call, '无法读取安全存储'); return; }
-      const value = await this.vault.get(call.getString('key'));
+      const value = await this.vault.get(webKey(call));
       const output: VaultValue = { value: value };
       call.resolve(output);
     }, call));
     this.registerMethod('set', call => this.queue(async () => {
-      await this.vault.set(call.getString('key'), call.getString('value'));
+      const key = webKey(call);
+      await this.vault.set(key, call.getString('value'));
+      sessionChanged(key);
       call.resolve();
     }, call));
     this.registerMethod('remove', call => this.queue(async () => {
-      await this.vault.remove(call.getString('key'));
+      const key = webKey(call);
+      await this.vault.remove(key);
+      sessionChanged(key);
       call.resolve();
+    }, call));
+    this.registerMethod('pausedKeyStatus', call => this.queue(async () => {
+      if (!keyDriver) throw new Error('unavailable');
+      call.resolve(await keyDriver.call(true, 'pausedKeyStatus', call.getJsonArgs()));
     }, call));
     this.registerMethod('biometricsAvailable', call => {
       const result: BiometricAvailability = { available: this.biometricTypes().length > 0 };
@@ -592,7 +693,7 @@ export class LeapAuth extends CapacitorPlugin {
   }
 }
 
-interface NetResult { status: number; data: string; }
+interface NetResult { status: number; data: string; allow?: string; date?: string; }
 export class LeapNet extends CapacitorPlugin {
   constructor() {
     super();
@@ -609,7 +710,7 @@ export class LeapNet extends CapacitorPlugin {
       const timeout = call.getNumber('timeoutMs');
       if (call.getBoolean('noRedirect')) {
         const config: rcp.Configuration = { transfer: {
-          autoRedirect: false, timeout: { connectMs: 10000, transferMs: timeout > 0 ? Math.min(timeout, 120000) : 20000 }
+          autoRedirect: false, timeout: { connectMs: probe ? 6000 : 10000, transferMs: timeout > 0 ? Math.min(timeout, 120000) : 20000 }
         } };
         if (address.endsWith('/api/leapmotor/lan/v1')) config.proxy = 'no-proxy';
         const transport = rcp.createSession({ requestConfiguration: config });
@@ -620,6 +721,13 @@ export class LeapNet extends CapacitorPlugin {
             input === 'POST' && body.length > 0 ? body : undefined));
           if (address.endsWith('/api/leapmotor/lan/v1') && reply.body && reply.body.byteLength > 17 * 1024 * 1024) {
             reject(call, '响应过大');
+            return;
+          }
+          if (input === 'HEAD' && probe && address.endsWith('/api/leapmotor/lan/v1')) {
+            const result: NetResult = { status: reply.statusCode, data: '',
+              allow: String(reply.headers['allow'] ?? reply.headers['Allow'] ?? ''),
+              date: String(reply.headers['date'] ?? reply.headers['Date'] ?? '') };
+            call.resolve(result);
             return;
           }
           const result: NetResult = { status: reply.statusCode, data: reply.body ?
@@ -635,6 +743,8 @@ export class LeapNet extends CapacitorPlugin {
         readTimeout: timeout > 0 ? Math.min(timeout, 120000) : probe ? 6000 : 20000,
         expectDataType: binary ? http.HttpDataType.ARRAY_BUFFER : http.HttpDataType.STRING
       };
+      // The default 5 MiB limit truncates full 3D vehicle packages.
+      if (binary) options.maxLimit = 100 * 1024 * 1024;
       const body = call.getString('body');
       // ArkTS HTTP rejects an explicit empty string for POST. Login sends its parameters in the URL.
       if (input === 'POST' && body.length > 0) options.extraData = body;
@@ -652,8 +762,16 @@ export class LeapNet extends CapacitorPlugin {
   }
 }
 
+interface WidgetTuning {
+  upperScale: number;
+  upperRatio: number;
+  buttonScale: number;
+  fields?: string[];
+}
 export interface VehicleSummary {
   upperScale?: number;
+  layouts?: Record<string, WidgetTuning>;
+  vehicle?: string; mapImage?: string; mapSource?: string;
   vehicleName?: string; vehicleArt?: string; reportTime?: string; tireBars?: string[]; tireAlert?: boolean;
   electricRange?: string; fuelRange?: string;
   range?: string; rangeLabel?: string; soc?: string; fuel?: string; charging?: string; chargeStatus?: string;
@@ -662,12 +780,29 @@ export interface VehicleSummary {
   lockAction?: string; simulated?: boolean; canLocate?: boolean; canLock?: boolean; canControl?: boolean; canTrunk?: boolean; canFind?: boolean;
   directTarget?: string; directActions?: Record<string, string>; directFeedback?: string;
 }
+interface WidgetState {
+  extensionPresent: boolean; shared: boolean; configurationKnown: boolean; configured: boolean;
+  read: boolean; updatedAt: number; issue: string; rangeMissing: boolean;
+}
+interface LargeForm { active: boolean; }
 interface PreviewResult { image: string; width: number; height: number; actual: boolean; }
 type PreviewSnapshot = (data: WidgetValues, width: number, height: number) => Promise<image.PixelMap>;
-interface WidgetAction { action?: string; }
-let pendingWidget: string | undefined;
-export function acceptWidgetAction(action: string): void {
-  if (['open', 'location', 'lock', 'climate', 'trunk', 'find'].includes(action)) pendingWidget = action;
+interface WidgetAction { action?: string; invitation?: string; slot?: string; }
+let pendingWidget: WidgetAction | undefined;
+let receivedAt = 0;
+
+// The system can launch an exported ability. Accept only a route hint, never
+// a vehicle, a preset, a PIN or an instruction to perform a command.
+export function acceptWidgetAction(action?: string, uri?: string, slot?: string): void {
+  if (uri) {
+    if (uri.length > 4096 || !uri.startsWith('com.leapmore.app://pair#')) return;
+    pendingWidget = { invitation: uri };
+  } else if (slot && /^[a-z0-9-]{1,32}$/.test(slot)) {
+    pendingWidget = { slot: slot };
+  } else if (action && ['open', 'location', 'lock', 'climate', 'trunk', 'find'].includes(action)) {
+    pendingWidget = { action: action };
+  } else return;
+  receivedAt = Date.now();
 }
 export function widgetPrefs(context: common.Context): preferences.Preferences {
   return preferences.getPreferencesSync(context, { name: 'leapmore_widget' });
@@ -678,6 +813,7 @@ export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
   const value = JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
   // A pending direct-action result and the last report share the same presentation.
   value.upperScale = prefs.getSync('upper-scale', value.upperScale ?? 1) as number;
+  value.layouts = JSON.parse(prefs.getSync('layouts', '{}') as string) as Record<string, WidgetTuning>;
   return value;
 }
 export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode,
@@ -687,20 +823,83 @@ export function widgetData(prefs: preferences.Preferences, dimension: number, sy
   return formBindingData.createFormBindingData(widgetValues(value, dimension, updated, systemMode, fontScale));
 }
 
+// The card host receives only a small, pre-rendered JPEG. Don't put image
+// bytes, coordinates or tile credentials into the shared vehicle summary.
+function mapFile(name: string): boolean {
+  return /^leap-map-[a-f0-9-]{36}\.jpg$/.test(name);
+}
+function saveMap(context: common.Context, prefs: preferences.Preferences, value?: VehicleSummary): void {
+  const oldName = prefs.getSync('map-cache', '') as string;
+  let name = '';
+  if (value?.vehicle && value.canLocate && !value.simulated && value.mapImage && value.mapImage.length <= 180000) {
+    const key = 'leap-map-' + util.generateRandomUUID(true).toLowerCase() + '.jpg';
+    const path = context.cacheDir + '/' + key;
+    try {
+      const bytes = new util.Base64Helper().decodeSync(value.mapImage);
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9) {
+        const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY);
+        try {
+          if (fileIo.writeSync(file.fd, bytes.buffer) !== bytes.byteLength) throw new Error('地图缓存未写完');
+          name = key;
+        } finally { fileIo.closeSync(file); }
+      }
+    } catch {
+      try { fileIo.unlinkSync(path); } catch {}
+    }
+  }
+  prefs.putSync('map-cache', name);
+  if (mapFile(oldName)) {
+    try { fileIo.unlinkSync(context.cacheDir + '/' + oldName); } catch {}
+  }
+}
+
+export async function refreshWidget(context: common.UIAbilityContext | common.FormExtensionContext, prefs: preferences.Preferences, id: string): Promise<void> {
+  const dimension = prefs.getSync('widget-' + id, 2) as number;
+  const values = widgetValues(widgetSummary(prefs), dimension, prefs.getSync('updated', 0) as number,
+    context.config.colorMode, context.config.fontSizeScale ?? 1);
+  let file: fileIo.File | undefined;
+  const name = prefs.getSync('map-cache', '') as string;
+  if (dimension === 4 && values.canLocate && !values.simulated && mapFile(name)) {
+    try {
+      file = fileIo.openSync(context.cacheDir + '/' + name, fileIo.OpenMode.READ_ONLY);
+      const images: Record<string, number> = {};
+      images[name] = file.fd;
+      values.formImages = images;
+      values.mapImage = 'memory://' + name;
+    } catch {} // Evicted caches fall back to the normal two-column readings.
+  }
+  try {
+    await formProvider.updateForm(id, formBindingData.createFormBindingData(values));
+  } finally { if (file) fileIo.closeSync(file); }
+}
+
 function widgetValues(value: VehicleSummary, dimension: number, updated: number, systemMode: ConfigurationConstant.ColorMode | undefined,
   fontScale: number): WidgetValues {
   const stale = Date.now() - updated > 900_000;
   // Older and partial snapshots must keep the combined range intact.
   const distance = /^\d+(?:[.,]\d+)? km$/;
   const splitRange = distance.test(value.electricRange ?? '') && distance.test(value.fuelRange ?? '');
+  const tuning = value.layouts?.[dimension === 2 ? 'small' : dimension === 4 ? 'large' : 'medium'];
+  const requested = tuning?.fields ?? (dimension === 4 ? ['tires', 'doors', 'temperature', 'mileage'] : []);
+  const fields: string[] = [];
+  for (const key of requested) {
+    if (fields.includes(key)) continue;
+    if (key === 'doors' || key === 'temperature' || (key === 'mileage' && !!value.odometer) ||
+        (key === 'tires' && (!!value.tireBars?.length || value.tireAlert === true))) fields.push(key);
+  }
   return {
-    upperScale: value.upperScale ?? 1,
+    fields: fields,
+    upperScale: tuning?.upperScale ?? value.upperScale ?? 1,
+    upperRatio: tuning?.upperRatio ?? 0,
+    buttonScale: tuning?.buttonScale ?? 1,
     dimension: dimension,
     fontScale: fontScale > 0 ? fontScale : 1,
     stale: stale,
     sentry: !stale && value.sentry === true,
     simulated: value.simulated === true,
     canLocate: value.canLocate === true,
+    mapImage: dimension === 4 && value.canLocate && !value.simulated && value.mapImage && value.mapImage.length <= 180000
+      ? 'data:image/jpeg;base64,' + value.mapImage : '',
     vehicleName: value.vehicleName ?? '',
     vehicleArt: value.vehicleArt === 'c10' || value.vehicleArt === 'b10' ? value.vehicleArt : '',
     reportTime: value.reportTime ?? '',
@@ -739,15 +938,68 @@ function widgetValues(value: VehicleSummary, dimension: number, updated: number,
 export class LeapWidget extends CapacitorPlugin {
   private context: common.UIAbilityContext;
   private snapshot: PreviewSnapshot;
+  private visibility: Promise<void> = Promise.resolve();
+  private updates: Promise<void> = Promise.resolve();
+
+  // The launcher can add, remove or resize a form in a different process.
+  // Use the current inventory when available and the local list on IPC errors.
+  private async installed(prefs: preferences.Preferences): Promise<Map<string, number>> {
+    const result: Map<string, number> = new Map();
+    try {
+      const forms = await formProvider.getPublishedRunningFormInfos();
+      for (const form of forms) {
+        if (form.formName === 'LeapMoreVehicle' && form.formId) result.set(form.formId, form.dimension);
+      }
+    } catch {
+      for (const key of Object.keys(prefs.getAllSync())) {
+        if (key.startsWith('widget-')) result.set(key.substring(7), prefs.getSync(key, 2) as number);
+      }
+    }
+    return result;
+  }
+  private async publishQuick(call: PluginCall): Promise<void> {
+    try {
+      const selected = call.getString('slots').split(',').filter(id => id.length > 0);
+      const shortcuts = await shortcutManager.getAllShortcutInfoForSelf();
+      for (const shortcut of shortcuts) {
+        if (!shortcut.id.startsWith('leap-')) continue;
+        const id = shortcut.id.substring(5);
+        const show = selected.length ? selected.includes(id) : ['prepare', 'climate-on', 'lock-only', 'find'].includes(id);
+        if (shortcut.visible !== show) await shortcutManager.setShortcutVisibleForSelf(shortcut.id, show);
+      }
+      call.resolve();
+    } catch { reject(call, '无法更新系统快捷方式'); }
+  }
   constructor(context: common.UIAbilityContext, snapshot: PreviewSnapshot) {
     super();
     this.context = context;
     this.snapshot = snapshot;
+    this.registerMethod('publishQuick', call => {
+      this.visibility = this.visibility.then(() => this.publishQuick(call));
+    });
+    this.registerMethod('hasLargeWidget', async call => {
+      const prefs = widgetPrefs(this.context);
+      const forms = await this.installed(prefs);
+      const result: LargeForm = { active: Array.from(forms.values()).includes(4) };
+      call.resolve(result);
+    });
+    this.registerMethod('widgetStatus', async call => {
+      const prefs = widgetPrefs(this.context);
+      const forms = await this.installed(prefs);
+      const at = prefs.getSync('updated', 0) as number;
+      const result: WidgetState = {
+        extensionPresent: true, shared: true, configurationKnown: true,
+        configured: forms.size > 0,
+        read: false, updatedAt: at, issue: at === 0 ? 'empty' : prefs.getSync('refresh-pending', false) ? 'partial' : '',
+        rangeMissing: widgetSummary(prefs).range === '— km',
+      };
+      call.resolve(result);
+    });
     this.registerMethod('preview', call => { this.preview(call); });
-    this.registerMethod('update', call => { this.store(call, false); });
-    this.registerMethod('clear', call => { this.store(call, true); });
+    this.registerMethod('update', call => { this.updates = this.updates.then(() => this.store(call, false)); });
+    this.registerMethod('clear', call => { this.updates = this.updates.then(() => this.store(call, true)); });
     this.registerMethod('take', call => {
-      const result: WidgetAction = { action: pendingWidget };
+      const result: WidgetAction = pendingWidget && Date.now() - receivedAt < 300000 ? pendingWidget : {};
       pendingWidget = undefined;
       call.resolve(result);
     });
@@ -800,29 +1052,48 @@ export class LeapWidget extends CapacitorPlugin {
   private async store(call: PluginCall, clear: boolean): Promise<void> {
     try {
       const prefs = widgetPrefs(this.context);
+      const forms = await this.installed(prefs);
+      for (const key of Object.keys(prefs.getAllSync())) {
+        if (key.startsWith('widget-') && !forms.has(key.substring(7))) prefs.deleteSync(key);
+      }
+      forms.forEach((size, id) => { prefs.putSync('widget-' + id, size); });
       if (clear) {
+        saveMap(this.context, prefs);
+        prefs.deleteSync('direct-result');
+        prefs.deleteSync('direct-result-at');
         prefs.putSync('summary', '{}');
         prefs.putSync('updated', 0);
         prefs.deleteSync('upper-scale');
+        prefs.deleteSync('layouts');
       } else {
         const summary = call.getObject('summary') as VehicleSummary;
         const scale = summary.upperScale ?? 1;
+        const layouts = summary.layouts ? JSON.stringify(summary.layouts) : '{}';
+        saveMap(this.context, prefs, summary);
+        summary.mapImage = undefined;
+        summary.mapSource = undefined;
+        summary.layouts = undefined;
         summary.upperScale = undefined;
         const report = JSON.stringify(summary);
         // Resizing cannot turn an expired snapshot into a fresh control grant
         // or discard feedback from a direct action made after the last report.
         prefs.putSync('upper-scale', scale);
+        prefs.putSync('layouts', layouts);
         if (report !== prefs.getSync('summary', '')) {
+          prefs.deleteSync('direct-result');
+          prefs.deleteSync('direct-result-at');
           prefs.putSync('summary', report);
           prefs.putSync('updated', Date.now());
         }
       }
       await prefs.flush();
-      const catalog = prefs.getAllSync();
-      for (const key of Object.keys(catalog)) if (key.startsWith('widget-')) {
-        await formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number,
-          this.context.config.colorMode, this.context.config.fontSizeScale)).catch(() => {});
+      let failed = false;
+      for (const id of Array.from(forms.keys())) {
+        try { await refreshWidget(this.context, prefs, id); } catch { failed = true; }
       }
+      prefs.putSync('refresh-pending', failed);
+      await prefs.flush();
+      if (failed) throw new Error('部分卡片刷新失败');
       call.resolve();
     } catch { reject(call, '桌面卡片更新失败'); }
   }

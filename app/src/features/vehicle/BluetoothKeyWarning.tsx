@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { nativeSettings } from '../../platform/settings';
+import { harmonyNavigation, nativeSettings } from '../../platform/settings';
 import { Hint } from '../../ui/components';
 
 type SettingsAction = 'app' | 'bluetooth' | 'location' | 'permission';
@@ -17,11 +18,14 @@ export function BluetoothKeyWarning({ android, operation, waitingForRuntime }: {
   const { refetch: refetchBluetooth } = bluetooth;
   const { refetch: refetchBackground } = background;
   useEffect(() => {
-    const listener = NativeApp.addListener('appStateChange', ({ isActive }) => {
+    if (Capacitor.getPlatform() === 'openharmony' && !harmonyNavigation()) return;
+    const foreground = ({ isActive }: { isActive: boolean }) => {
       if (!isActive) return;
       void refetchBluetooth({ cancelRefetch: false });
       if (android) void refetchBackground({ cancelRefetch: false });
-    }).catch(() => undefined);
+    };
+    const listener = (Capacitor.getPlatform() === 'openharmony' ? nativeSettings.addListener('appStateChange', foreground)
+      : NativeApp.addListener('appStateChange', foreground)).catch(() => undefined);
     return () => { void listener.then(handle => handle?.remove()).catch(() => {}); };
   }, [android, refetchBluetooth, refetchBackground]);
 
@@ -32,6 +36,7 @@ export function BluetoothKeyWarning({ android, operation, waitingForRuntime }: {
         await refetchBluetooth();
       } else {
         await nativeSettings.open({ target });
+        if (Capacitor.getPlatform() === 'openharmony') await refetchBluetooth();
       }
     },
     networkMode: 'always',

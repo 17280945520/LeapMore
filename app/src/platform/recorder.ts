@@ -29,8 +29,8 @@ interface RecorderPlugin {
   addListener(event: 'status', callback: (status: { running: boolean; reason: string; scope?: string }) => void): Promise<PluginListenerHandle>;
 }
 export const recorder = registerPlugin<RecorderPlugin>('LeapRecorder');
-export const harmonyPhoneRecordingIssue = '鸿蒙版无法在后台持续采集车况。';
-export const hasBackgroundRecorder = () => Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('LeapRecorder');
+export const harmonyPhoneRecordingIssue = '当前安装包没有手机采集服务，请升级鸿蒙版后重试。';
+export const hasBackgroundRecorder = () => ['android', 'openharmony'].includes(Capacitor.getPlatform()) && Capacitor.isPluginAvailable('LeapRecorder');
 export async function clearLegacyPhoneRecording(vehicle: string) {
   if (Capacitor.isPluginAvailable('LeapRecorder')) await recorder.clear({ vehicle });
 }

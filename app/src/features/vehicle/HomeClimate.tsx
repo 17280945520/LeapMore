@@ -1,3 +1,4 @@
+import { motionTiming } from '../../ui/iosMotion';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../ui/Icon';
@@ -25,11 +26,12 @@ function sweepLight(button: HTMLElement) {
   const glass = button.querySelector('.fan-reflection');
   if (!glass || reducedMotion()) return;
   glass.getAnimations().forEach(a => a.cancel());
+  const { duration, easing } = motionTiming('expand', 280);
   glass.animate([
-    { transform: 'translate(-18%,12%) rotate(-12deg)', opacity: 0, easing: 'cubic-bezier(.23,1,.32,1)' },
+    { transform: 'translate(-18%,12%) rotate(-12deg)', opacity: 0, easing },
     { transform: 'translate(0,0) rotate(0deg)', opacity: .78, offset: .38 },
     { transform: 'translate(12%,-8%) rotate(12deg)', opacity: 0 },
-  ], { duration: 280 });
+  ], { duration });
 }
 
 export function HomeClimate({ active }: { active: boolean }) {
@@ -61,7 +63,7 @@ export function HomeClimate({ active }: { active: boolean }) {
     const animation = reading.current.animate([
       { transform: draft > last ? 'translateY(3px)' : 'translateY(-3px)', opacity: .76 },
       { transform: 'translateY(0)', opacity: 1 },
-    ], { duration: 115, easing: 'ease-out' });
+    ], motionTiming('feedback', 115, 'ease-out'));
     return () => animation.cancel();
   }, [draft]);
   function cancel() {

@@ -68,7 +68,10 @@ async function saveManualFee() {
 async function verifyVehicleHistory() {
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, '23.45');
-  await shows(phone, '本机历史');
+  // Charge rows omit source text. Verify the archived ID and retained payment together.
+  await until(phone, `document.querySelector('.trip-row[href*="/charges/copy-charge-"]')?.textContent.includes('23.45')`,
+    'restored local charge with the manual fee');
+  assert.ok(await phone.run('!document.querySelector(".trip-row .record-source")'));
   await capture(phone, 'history-restored');
   await phone.run('location.hash="/data-management"');
   await shows(phone, '导出本机记录 CSV');
@@ -268,7 +271,8 @@ async function run() {
   await capture(phone, 'trips');
   await phone.run('location.hash="/records?tab=charges"');
   await shows(phone, 'kWh');
-  await until(phone, 'document.body.innerText.includes("AC") || document.body.innerText.includes("交流")', 'simulated AC session');
+  await until(phone, `[...document.querySelectorAll('.trip-row .record-caption')].some(row =>
+    row.textContent.startsWith('慢充 · ') && !row.querySelector('.record-source'))`, 'simulated AC session with duration');
   await capture(phone, 'charges');
   if (!packaged) await saveManualFee();
   await verifyHistory(phone, data, repository);

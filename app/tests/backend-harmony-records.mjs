@@ -54,7 +54,7 @@ export async function checkHarmonyRecords(b, records) {
   await pairNativeRecords(b, records);
   await until(b, sourceIs(false, true), 'only backend sync is enabled');
   assert.deepEqual(await b.run(harmonySwitches), [[true, 'false'], [false, 'true']]);
-  await shows(b, '鸿蒙版无法在后台持续采集车况');
+  await shows(b, '当前安装包没有手机采集服务');
   assert.equal(await b.run('window.hasDualCredentials()'), true);
   await verifyNativeRecords(b);
   await b.run('location.hash="/records?tab=charges"');

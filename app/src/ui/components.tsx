@@ -5,7 +5,7 @@ import dialogPolyfill from 'dialog-polyfill';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { nativeSettings } from '../platform/settings';
+import { harmonyNavigation, nativeSettings } from '../platform/settings';
 import { ChildPageLink, ParentPageLink } from './pageNavigation';
 import { visibleBackLink } from './useSwipeBack';
 import { useSheetSwipe } from './useSheetSwipe';
@@ -90,19 +90,30 @@ export function Seg<T extends string | number>({ options, current, choose, label
   )}</div>;
 }
 
-const androidDialogs = new Set<HTMLDialogElement>();
+const nativeDialogs = new Set<HTMLDialogElement>();
+let pageHandlesBack = false;
+function updateBackState() {
+  if (harmonyNavigation()) {
+    void nativeSettings.setBackState({ handled: pageHandlesBack || nativeDialogs.size > 0 }).catch(() => {});
+  }
+}
 
-export function useAndroidBack(rootTab: boolean) {
+export function useNativeBack(rootTab: boolean) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const route = useRef({ pathname, navigate, rootTab });
-  useLayoutEffect(() => { route.current = { pathname, navigate, rootTab }; }, [pathname, navigate, rootTab]);
+  useLayoutEffect(() => {
+    route.current = { pathname, navigate, rootTab };
+    pageHandlesBack = rootTab ? pathname !== '/home' : !!visibleBackLink() || window.history.state?.idx > 0;
+    updateBackState();
+  }, [pathname, navigate, rootTab]);
   useEffect(() => {
-    if (Capacitor.getPlatform() !== 'android') return;
+    const platform = Capacitor.getPlatform();
+    if (platform !== 'android' && !harmonyNavigation()) return;
     let active = true;
-    const listener = NativeApp.addListener('backButton', ({ canGoBack }) => {
+    const back = ({ canGoBack }: { canGoBack: boolean }) => {
       if (!active) return;
-      const top = Array.from(androidDialogs).at(-1);
+      const top = Array.from(nativeDialogs).at(-1);
       if (top) {
         top.dispatchEvent(new Event('cancel', { cancelable: true }));
         return;
@@ -122,7 +133,8 @@ export function useAndroidBack(rootTab: boolean) {
         if (back) back.click();
         else if (window.history.state?.idx > 0) current.navigate(-1);
       }
-    });
+    };
+    const listener = platform === 'openharmony' ? nativeSettings.addListener('backButton', back) : NativeApp.addListener('backButton', back);
     void listener.catch(() => {});
     return () => { active = false; void listener.then(handle => handle.remove()).catch(() => {}); };
   }, []);
@@ -147,8 +159,11 @@ export function Sheet({ title, sub, children, close, back, showClose, className 
     panel.current?.focus({ preventScroll: true });
     // Older WebViews without overflow:clip may scroll to the translated panel on showModal.
     if (node.scrollTop) node.scrollTop = 0;
-    if (Capacitor.getPlatform() === 'android') androidDialogs.add(node);
-    return () => { androidDialogs.delete(node); if (node.open) node.close(); };
+    if (['android', 'openharmony'].includes(Capacitor.getPlatform())) {
+      nativeDialogs.add(node);
+      updateBackState();
+    }
+    return () => { if (nativeDialogs.delete(node)) updateBackState(); if (node.open) node.close(); };
   }, []);
   useLayoutEffect(() => {
     if (!anchor) return;

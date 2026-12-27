@@ -12,7 +12,7 @@ function ChargeAddress({ point, fallback, detail }: { point: Point; fallback: st
   return <>{data || fallback}</>;
 }
 
-export function ChargePlace({ point, detail = false }: { point?: Point; detail?: boolean }) {
+export function ChargePlace({ point, detail = false, label, card = false }: { point?: Point; detail?: boolean; label?: string; card?: boolean }) {
   const { simulated } = useModelContext();
   const line = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(detail);
@@ -27,8 +27,11 @@ export function ChargePlace({ point, detail = false }: { point?: Point; detail?:
   }, [point, simulated, visible]);
   const coordinates = point ? `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}` : '暂无定位';
   return <span className={'charge-place' + (detail ? ' charge-place-detail' : '')} ref={line}>
-    <Icon name="locate" size={detail ? 16 : 12} /><span className="sr-only">充电位置</span>
-    <span className="charge-place-value">{point && point.coordinate !== 'unknown' && visible && !simulated ?
-      <ChargeAddress point={point} fallback={coordinates} detail={detail} /> : coordinates}</span>
+    {card ? <svg width="13" height="15" viewBox="0 0 16 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M14 7c0 4-6 10-6 10S2 11 2 7a6 6 0 1 1 12 0Z" /><circle cx="8" cy="7" r="2" />
+    </svg> : <Icon name="locate" size={detail ? 16 : 12} />}
+    <span className="sr-only">充电位置</span>
+    <span className="charge-place-value"><bdi dir="ltr">{label ?? (point && point.coordinate !== 'unknown' && visible && !simulated ?
+      <ChargeAddress point={point} fallback={coordinates} detail={detail} /> : coordinates)}</bdi></span>
   </span>;
 }

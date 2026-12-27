@@ -7,8 +7,8 @@ type Frame = Viewport & { image: string; factorX: number; factorY: number; origi
 
 // Keep the last native frame under the user's finger. Only ask MapKit for a
 // new snapshot once the camera settles, never once per pointermove.
-export function AppleMap({ view, dark, satellite, dragging = false, thumbnail = false }: {
-  view: Viewport; dark: boolean; satellite: boolean; dragging?: boolean; thumbnail?: boolean;
+export function AppleMap({ view, dark, satellite, dragging = false, thumbnail = false, onFrame }: {
+  view: Viewport; dark: boolean; satellite: boolean; dragging?: boolean; thumbnail?: boolean; onFrame?: (available: boolean) => void;
 }) {
   const [frame, setFrame] = useState<Frame>();
   const [failed, setFailed] = useState(false);
@@ -32,14 +32,17 @@ export function AppleMap({ view, dark, satellite, dragging = false, thumbnail = 
     return () => { active = false; clearTimeout(timer); };
   }, [dragging, x, y, zoom, width, height, pad, thumbnail, dark, satellite]);
 
+  useEffect(() => { if (failed) onFrame?.(false); }, [failed, onFrame]);
   if (failed) return thumbnail ? null : <span className="apple-map-error">系统地图暂不可用</span>;
   if (!frame || !view.width || !view.height) return null;
   const zoomRatio = 2 ** (zoom - frame.zoom);
   const scaleX = zoomRatio / frame.factorX, scaleY = zoomRatio / frame.factorY;
   const left = frame.x * zoomRatio - view.x - frame.originX * scaleX;
   const top = frame.y * zoomRatio - view.y - frame.originY * scaleY;
-  return <img className="apple-map-image" draggable={false} alt="" src={frame.image} style={{
-    left: 100 * left / view.width + '%', top: 100 * top / view.height + '%',
-    width: 100 * frame.width * scaleX / view.width + '%', height: 100 * frame.height * scaleY / view.height + '%',
-  }} />;
+  const placement = {
+    left: 0, top: 0, width: frame.width, height: frame.height, transformOrigin: '0 0',
+    transform: `translate3d(${left}px, ${top}px, 0) scale(${scaleX}, ${scaleY})`,
+  };
+  return <img className="apple-map-image" draggable={false} alt="" src={frame.image}
+    onLoad={() => onFrame?.(true)} onError={() => setFailed(true)} style={placement} />;
 }

@@ -74,9 +74,9 @@ export async function sendViewerAssets(target: Window, id: string, params: strin
 export async function prepareCloud3D(client: Pick<LiveVehicleClient, 'get3DManifest' | 'get3DPackages'>, vehicleId: string, onProgress?: (text: string) => void, signal?: AbortSignal, trace?: ModelTrace, checkCachedManifest = false, cacheIdentity = vehicleId): Promise<Cloud3DResult> {
   trace?.('cache');
   const id = await modelCacheId(cacheIdentity);
-  const web = Capacitor.isNativePlatform() ? null : await openWebModelCache(id, signal);
+  const isolated = !Capacitor.isNativePlatform() || Capacitor.getPlatform() === 'openharmony';
+  const web = isolated ? await openWebModelCache(id, signal) : null;
   const nativeBase = nativeModelPath(id);
-  const uri = web ? web.urlFor('view.html').href : Capacitor.convertFileSrc((await Filesystem.getUri({ path: nativeBase + '/view.html', directory: Directory.Data })).uri);
   const metaPath = nativeBase + '/manifest.json';
   const asset = async (file: string) => {
     const response = await fetch(new URL(file, modelViewerRoot()), { signal });
@@ -118,19 +118,22 @@ export async function prepareCloud3D(client: Pick<LiveVehicleClient, 'get3DManif
     }
     trace?.('viewerBuild', { viewerSha256: meta.viewerSha256, c01Compat: compatible, family: diagnosticFamily(car), year: diagnosticYear(query.get('year')) });
     const params = query.toString();
-    const base = { ...meta, params, url: uri + '?' + params };
+    trace?.('viewerAssets');
     if (!web) {
       await Promise.all(['view.html', ...viewerFiles.map(([file]) => file)].map(async file => {
         const wrapper = await (await asset(file)).arrayBuffer();
         await writeAsset(nativeBase, file, new Uint8Array(wrapper), signal);
       }));
-      return base;
+      signal?.throwIfAborted();
+      trace?.('viewerUri');
+      const { uri } = await Filesystem.getUri({ path: nativeBase + '/view.html', directory: Directory.Data });
+      return { ...meta, params, url: Capacitor.convertFileSrc(uri) + '?' + params };
     }
     const [html, bootstrap] = await Promise.all(['view.html', 'isolated.js'].map(file => asset(file).then(response => response.text())));
     const document = html
       .replace('<meta charset="utf-8">', '<meta charset="utf-8"><base href="' + web.base.href + '"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob: \'unsafe-eval\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data: blob:; connect-src data: blob:; worker-src blob:">')
       .replace(/<script type="module"[^>]*><\/script>/, () => '<script>' + bootstrap + '</script>');
-    return { ...base, webId: id, document };
+    return { ...meta, params, url: web.urlFor('view.html').href + '?' + params, webId: id, document };
   };
   const cached = await (web ? web.cache.match(web.urlFor('manifest.json')).then(response => response?.json()) :
     Filesystem.readFile({ path: metaPath, directory: Directory.Data, encoding: Encoding.UTF8 }).then(value => JSON.parse(String(value.data)))).catch(() => null);

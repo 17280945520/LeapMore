@@ -1,3 +1,4 @@
+import { swipeWidget } from './widget-preview.mjs';
 import assert from 'node:assert/strict';
 import { browser, wait } from './cdp.mjs';
 import { phoneSwitch } from './record-sources.mjs';
@@ -56,14 +57,19 @@ async function swipe(selector) {
 async function checkCards(selector) {
   const result = await b.run(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.checkVisibility()).map(el => {
     const style = getComputedStyle(el);
-    return { name: el.className, border: style.borderWidth, shadow: style.boxShadow,
+    const sample = document.createElement('div');
+    sample.style.cssText = 'position:absolute;box-shadow:var(--tab-shadow)';
+    el.append(sample);
+    const tabShadow = getComputedStyle(sample).boxShadow;
+    sample.remove();
+    return { name: el.className, border: style.borderWidth, shadow: style.boxShadow, tabShadow,
       fits: el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1 };
   })`);
   assert.ok(result.length > 0, selector);
   for (const item of result) {
     assert.equal(item.border, '0px', item.name);
-    assert.notEqual(item.shadow, 'none', item.name);
-    assert.doesNotMatch(item.shadow, / 0px 0px 0px [1-9]/, item.name);
+    assert.notEqual(item.tabShadow, 'none', item.name);
+    assert.equal(item.shadow, selector.startsWith('.home-cards') ? 'none' : item.tabShadow, item.name);
     assert.ok(item.fits, item.name);
   }
   assert.ok(await b.run('document.querySelector(".app-view").scrollWidth <= innerWidth'), selector);
@@ -229,12 +235,20 @@ try {
     if (state !== '充电中') await checkIdle();
   }
   async function checkIdle() {
-    assert.deepEqual(await batteryLayout(), chargingLayout, '缺少充电数据时，电池卡和保留读数的位置与尺寸不变');
+    const [card, ...readings] = await batteryLayout();
+    assert.deepEqual(readings, chargingLayout.slice(1), '停止充电后，电量、续航和温度保持原位');
+    assert.ok(Math.abs(chargingLayout[0][2] - card[2] - estimateHeight) <= 1, '只收起剩余时间一行');
+    assert.equal(await b.run('!!document.querySelector(".uc-estimate")'), false);
     assert.deepEqual(await b.run('Array.from(document.querySelectorAll(".uc-metrics dt"), item => item.textContent)'), ['电池最低温']);
     assert.doesNotMatch(await b.run('document.querySelector(".charging-status").innerText'), /上次充电|本次充入|充电时长|更新/);
   }
   await plug('充电中');
   const chargingLayout = await batteryLayout();
+  const estimateHeight = await b.run(`(() => {
+    const el = document.querySelector('.uc-estimate');
+    return el.getBoundingClientRect().height + parseFloat(getComputedStyle(el).marginTop);
+  })()`);
+  assert.match(await b.run('document.querySelector(".uc-estimate").textContent'), /预计还需.*充至.*按当前功率估算/);
   assert.ok(chargingLayout[0][2] >= 235);
   assert.ok(await b.run('!!document.querySelector(".charging-status[data-live=true] .uc-wave-front")'));
   assert.match(await b.run('document.querySelector(".uc-metrics").innerText'), /本次充入/);
@@ -304,10 +318,11 @@ try {
   assert.ok(beforeEdit.length > 0);
   assert.ok(await b.run(`(() => {
     const button = document.querySelector('.location-favorites .favorite-add');
-    const box = button.getBoundingClientRect(), list = button.closest('.location-favorites').getBoundingClientRect();
-    return box.width >= 44 && box.width <= 64 && box.height >= 44 &&
-      Math.abs((box.left + box.right) - (list.left + list.right)) < 2 && !!button.querySelector('svg');
-  })()`), '新增地址应使用居中的小加号按钮并保留可点击范围');
+    const box = button.getBoundingClientRect();
+    const edit = button.closest('.secH').querySelector('[aria-label=管理常用地址]').getBoundingClientRect();
+    return box.width >= 44 && box.width <= 64 && box.height >= 44 && box.right <= edit.left &&
+      Math.abs((box.top + box.bottom) - (edit.top + edit.bottom)) < 2 && !!button.querySelector('svg');
+  })()`), '新增地址应与标题栏编辑按钮对齐并保留独立的可点击范围');
   await b.click('[aria-label=管理常用地址]');
   await until('!!document.querySelector(".favorite-edit-row .favorite-delete")');
   assert.deepEqual(await addressHeights(), beforeEdit, '编辑常用地址时行高应保持不变');
@@ -331,6 +346,7 @@ try {
   await b.click('.swatches [aria-label=自定义车漆]');
   await until('document.querySelector(".paint-channel input[aria-label=饱和度]")?.value === "0"');
   await click('完成', '.appearance-sheet button');
+  if (await b.run('!!document.querySelector(".model-option:not([open]) .scene-heading")')) await b.click('summary.scene-heading');
   await click('夜间', '[aria-label=背景] button');
   assert.equal(await b.run('document.querySelector("[aria-label=首页悬浮按钮]")'), null);
   await route('mine', 'a[href="#/mine/appearance"]');
@@ -357,6 +373,7 @@ try {
   await b.run("document.querySelector('.home').style.removeProperty('--tap-size')");
   await route('appearance', '.appearance-sheet');
   await b.click('.swatches [aria-label=冰川蓝]');
+  if (await b.run('!!document.querySelector(".model-option:not([open]) .scene-heading")')) await b.click('summary.scene-heading');
   await click('跟随主题', '[aria-label=背景] button');
   await route('mine/appearance', '[aria-label=首页悬浮按钮]');
   await click('图标与文字');
@@ -427,13 +444,13 @@ try {
     await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
     assert.equal(Date.parse(today) - Date.parse(await selected()), key === 'ArrowLeft' ? 7 * 86400000 : 0);
   }
-  await route('widgets?from=mine', '.widget-picker');
+  await route('widgets?from=mine', '.widget-track');
   assert.equal(await b.run('document.querySelector(".widget-desktop").dataset.phone'), 'ios');
   assert.equal(await b.run('Array.from(document.querySelectorAll("button")).some(b=>/^(Android|iPhone)$/.test(b.innerText))'), false);
-  await b.click('.widget-picker button:last-child');
+  await swipeWidget(b, 'large');
   await until('!!document.querySelector(".widget-map")');
   assert.ok(await b.run(`(() => {
-    const rect = sel => document.querySelector(sel).getBoundingClientRect();
+    const rect = sel => document.querySelector('.widget-large ' + sel).getBoundingClientRect();
     const map = rect('.widget-map'), area = rect('.widget-overview'), pin = rect('.widget-map .map-pin');
     return Math.abs(map.width - area.width) < 1 && Math.abs(map.height - area.height) < 1 &&
       pin.left > rect('.widget-readings').right && pin.top >= rect('.widget-main').bottom &&
@@ -446,7 +463,7 @@ try {
   await b.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile' });
   await b.reload();
   await until('document.querySelector(".widget-desktop")?.dataset.phone === "android"');
-  await b.click('.widget-picker button:last-child');
+  await swipeWidget(b, 'large');
   await click('5 列');
   assert.equal(await b.run('document.querySelector(".widget-desktop").dataset.columns'), '5');
   for (const [width, height, scheme] of [[320, 568, 'light'], [320, 622, 'light'], [375, 667, 'light'], [390, 844, 'dark'], [430, 932, 'light']]) {
@@ -472,17 +489,22 @@ try {
       await b.click('.record-view-toggle');
       await b.click('.range-menu [aria-label=' + label + ']');
       await until('!!document.querySelector(".record-rows[data-view=' + view + '] .charge-estimate")');
-      if (view === 'cards') assert.deepEqual(await b.run('Array.from(document.querySelector(".charge-legend").children, item => item.dataset.series)'),
-        ['bolt', 'battery', 'thermometer']);
+      if (view === 'cards') {
+        assert.equal(await b.run('document.querySelector(".charge-soc")?.textContent.trim()'), '32% → 85%');
+        assert.match(await b.run('document.querySelector(".charge-legend")?.textContent'), /峰值 [\d.]+ kW/);
+      }
       assert.ok(await b.run(`(() => {
-        const sameSize = (amount, fee) => amount?.checkVisibility() && fee?.checkVisibility() &&
-          parseFloat(getComputedStyle(amount).fontSize) > 0 && getComputedStyle(amount).fontSize === getComputedStyle(fee).fontSize;
+        const size = node => node?.checkVisibility() ? parseFloat(getComputedStyle(node).fontSize) : 0;
         const summary = document.querySelectorAll('.record-summary-top .record-reading b');
         const rows = [...document.querySelectorAll('.record-day[open] .trip-row')];
-        return sameSize(summary[0], summary[3]) && rows.length > 0 && rows.every(row =>
-          sameSize(row.querySelector('.record-amount:not(.charge-estimate)'), row.querySelector('.charge-estimate')) &&
-          row.scrollWidth <= row.clientWidth + 1);
-      })()`), width + 'px ' + label + '的充入电量与预估电费应同字号且不溢出');
+        return size(summary[0]) > 0 && size(summary[0]) === size(summary[3]) && rows.length > 0 && rows.every(row => {
+          const amount = size(row.querySelector('.record-amount:not(.charge-estimate)'));
+          const fee = size(row.querySelector('.charge-estimate'));
+          const simple = !row.matches('.trip-card,.trip-row-with-map');
+          return fee > 0 && (simple ? amount === fee : amount > fee && row.querySelectorAll('.charge-power path[fill=none]').length === 1)
+            && row.scrollWidth <= row.clientWidth + 1;
+        });
+      })()`), width + 'px ' + label + '的费用应清晰，图文视图突出充入电量且不溢出');
     }
     await showRecordList('records');
     await b.click('.record-view-toggle');

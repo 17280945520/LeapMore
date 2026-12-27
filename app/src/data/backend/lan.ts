@@ -40,7 +40,8 @@ export class LanDiagnostic extends Error {
 }
 
 export function canProbeLan() {
-  return Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('LeapLan');
+  return Capacitor.getPlatform() === 'openharmony' ? Capacitor.isPluginAvailable('LeapNet') :
+    Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('LeapLan');
 }
 
 // Optional, user-initiated HEAD. Never a prerequisite for pairing or a reason
@@ -49,6 +50,21 @@ export async function probeLan(address: string) {
   let base: string;
   try { base = lanAddress(address); } catch { throw new LanDiagnostic('lan_address'); }
   if (!canProbeLan()) throw new LanDiagnostic('lan_plugin');
+  if (Capacitor.getPlatform() === 'openharmony') {
+    const started = Date.now();
+    const reply = await harmonyRequest({
+      url: base + '/api/leapmotor/lan/v1', method: 'HEAD', headers: { 'Cache-Control': 'no-store' },
+      probe: true, timeoutMs: 6000, noRedirect: true,
+    }).catch(() => { throw new LanDiagnostic(Date.now() - started >= 5900 ? 'lan_timeout' : 'lan_connect'); });
+    if (reply.status >= 300 && reply.status < 400) throw new LanDiagnostic('lan_redirect');
+    if (reply.status === 404) throw new LanDiagnostic('lan_endpoint');
+    if (reply.status !== 405 || !reply.allow?.split(',').some(method => method.trim().toUpperCase() === 'POST')) {
+      throw new LanDiagnostic('lan_unconfirmed');
+    }
+    const at = Date.parse(reply.date ?? '');
+    if (Number.isFinite(at) && Math.abs(Date.now() - at) > 90_000) throw new LanDiagnostic('lan_clock');
+    return;
+  }
   try {
     if ((await nativeLan.probe({ base })).reachable === true) return;
   } catch (error) {

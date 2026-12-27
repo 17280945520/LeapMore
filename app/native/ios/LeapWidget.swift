@@ -19,12 +19,40 @@ struct CardContent: View {
     let width: CGFloat
     let height: CGFloat
     var preview = false
-    private var upperScale: CGFloat { CGFloat(min(1.15, max(0.85, item.upperScale ?? 1))) }
-    private var shortDetails: Bool { compact || height / upperScale < 310 }
+    private var sizeKey: String { small ? "small" : large ? "large" : "medium" }
+    private var tuning: WidgetTuning? { item.layouts?[sizeKey] }
+    private var fields: [WidgetField] { item.visibleFields(size: sizeKey) }
+    private var upperScale: CGFloat {
+        let limit = !large && !fields.isEmpty && height - barHeight < 80 ? 1.0 : 1.15
+        return CGFloat(min(limit, max(0.85, tuning?.upperScale ?? item.upperScale ?? 1)))
+    }
+    private var barHeight: CGFloat {
+        let ratio = tuning?.upperRatio ?? Double(layout.defaultRatio)
+        let requested = (height * (100 - CGFloat(ratio)) / 100).rounded()
+        return max(48, min(height - layout.minOverview, requested))
+    }
+    private var buttonScale: CGFloat {
+        let cell = (width - layout.side * 2) / (small ? 2 : 4)
+        let horizontal = (cell - (small ? 8 : 4)) / (layout.badge + (small ? 2 * labelSize : 0))
+        let vertical = (barHeight - 3) / (layout.badge + (small ? 0 : 1.4 * labelSize))
+        return min(horizontal, vertical, CGFloat(min(1.25, max(0.75, tuning?.buttonScale ?? 1))))
+    }
+    private var bottom: CGFloat { layout.tight ? 2 : large ? (compact ? 6 : 10) : 3 }
+    private var bodyHeight: CGFloat { (height - barHeight - layout.top - bottom) / upperScale }
+    private var inlineRows: Int { large || fields.isEmpty ? 0 : small && fields.count > 2 ? 2 : 1 }
+    private var inlineHeight: CGFloat { min(small ? 20 : 24, max(12, (bodyHeight - 35) / CGFloat(max(1, inlineRows)) - 2)) }
+    private var rangeRoom: CGFloat { bodyHeight - (compact ? 14 : 16) - CGFloat(inlineRows) * (inlineHeight + 2) }
+    private var condensed: Bool { inlineRows > 0 && rangeRoom < 35 }
+    private var summaryHeight: CGFloat { max(40, min(compact ? 52 : 66, bodyHeight * 0.28)) }
+    private var detailRoom: CGFloat { bodyHeight - summaryHeight - (compact ? 16 : 20) }
+    private var chipGap: CGFloat { detailRoom >= 130 ? 4 : 2 }
+    private var chipHeight: CGFloat { max(14, min(30, (detailRoom - 3 * chipGap) / 5.5)) }
+    private var chipInset: CGFloat { bodyWidth < 230 ? 5 : 9 }
     private var bodyWidth: CGFloat { max(0, width - 2 * layout.contentSide) / upperScale }
     private var compact: Bool { layout.tier == 0 }
     private var detailLabel: CGFloat { compact ? 10 : layout.tier == 2 ? 12 : 11 }
-    private var detailValue: CGFloat { compact ? 12 : layout.tier == 2 ? 16 : 14 }
+    private var detailValue: CGFloat { max(9, min(compact ? 12 : 14, chipHeight * 0.69, bodyWidth / 18)) }
+    private var chipLabel: CGFloat { min(detailLabel, max(8, detailValue * 0.84)) }
     private var labelSize: CGFloat { min(12, layout.label * max(1, fontScale)) }
     @Environment(\.colorScheme) private var scheme
     private var item: WidgetSnapshot { entry.value }
@@ -56,8 +84,8 @@ struct CardContent: View {
 
     @ViewBuilder
     private func actionLabel(_ title: String, iconName: String, active: Bool) -> some View {
-        let badge = icon(iconName, size: layout.icon)
-            .frame(width: layout.badge, height: layout.badge)
+        let badge = icon(iconName, size: layout.icon * buttonScale)
+            .frame(width: layout.badge * buttonScale, height: layout.badge * buttonScale)
             .background(active ? selected : color("tile"), in: Circle())
         if small {
             HStack(spacing: 3) { badge; Text(title) }
@@ -69,9 +97,9 @@ struct CardContent: View {
     @ViewBuilder
     private func action(_ title: String, iconName: String, key: String, permitted: Bool?, active: Bool = false) -> some View {
         let label = actionLabel(title, iconName: iconName, active: active)
-            .font(.system(size: labelSize, weight: .medium)).lineLimit(1).minimumScaleFactor(0.82)
+            .font(.system(size: max(9, labelSize * buttonScale), weight: .medium)).lineLimit(1).minimumScaleFactor(0.82)
             .foregroundStyle(active ? accent : ink)
-            .frame(maxWidth: .infinity, minHeight: layout.actionHeight)
+            .frame(maxWidth: .infinity).frame(height: barHeight)
             .contentShape(Rectangle())
         if preview {
             // Detached rendering cannot host controls. Draw the same label only.
@@ -107,7 +135,7 @@ struct CardContent: View {
 
     @ViewBuilder private var timestamp: some View {
         if !small, !layout.tight, !(compact && sentryActive), item.directFeedback == nil, let time = item.reportTime {
-            Text(compact ? time : time + " 更新").monospacedDigit().layoutPriority(-1).foregroundStyle(muted).minimumScaleFactor(0.8)
+            Text(compact ? time : time + " 更新").monospacedDigit().foregroundStyle(muted).minimumScaleFactor(0.8)
                 .accessibilityLabel("车况上报时间 " + time)
         }
     }
@@ -154,36 +182,47 @@ struct CardContent: View {
     private var tireReadings: some View {
         if let readings = item.tireBars, readings.count == 4 {
             let alert = item.tireAlert == true
-            VStack(alignment: .leading, spacing: shortDetails ? 2 : 4) {
-                Text(alert ? "胎压异常  bar" : "胎压  bar").fontWeight(.medium).foregroundStyle(alert ? color("sentry") : muted)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(alert ? "胎压异常" : "胎压").fontWeight(.medium).foregroundStyle(alert ? color("sentry") : muted)
+                    Spacer(minLength: 0)
+                    Text("bar").foregroundStyle(muted)
+                }.frame(maxHeight: .infinity)
                 ForEach(0..<2, id: \.self) { row in
-                    HStack(spacing: compact ? 5 : 9) {
+                    HStack(spacing: compact ? 4 : 8) {
                         ForEach(0..<2, id: \.self) { column in
                             let i = row * 2 + column
                             HStack(spacing: 2) {
                                 Text(["左前", "右前", "左后", "右后"][i]).foregroundStyle(muted)
                                 Spacer(minLength: 0)
-                                Text(readings[i]).font(.system(size: detailValue, weight: .semibold)).monospacedDigit()
-                            }.accessibilityElement(children: .combine)
+                                Text(readings[i]).font(.system(size: min(13, detailValue), weight: .semibold)).monospacedDigit()
+                            }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
                         }
-                    }
+                    }.frame(maxHeight: .infinity)
                 }
-            }.font(.system(size: detailLabel)).frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .font(.system(size: chipLabel)).lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, chipInset).padding(.vertical, chipGap * 0.65)
+            .frame(maxWidth: .infinity).frame(height: chipHeight * 2.5)
+            .background(background, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
     }
 
     private func metric(_ title: String, value: String, unit: String = "") -> some View {
         let hasUnit = !unit.isEmpty && value.hasSuffix(unit)
         return HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(title).font(.system(size: detailLabel)).foregroundStyle(muted)
+            Text(title).font(.system(size: chipLabel)).foregroundStyle(muted)
             Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(hasUnit ? String(value.dropLast(unit.count)).trimmingCharacters(in: .whitespaces) : value)
                     .font(.system(size: detailValue, weight: .semibold)).monospacedDigit()
-                if hasUnit { Text(unit).font(.system(size: detailLabel)).foregroundStyle(muted) }
+                if hasUnit { Text(unit).font(.system(size: chipLabel)).foregroundStyle(muted) }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, chipInset)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: chipHeight)
+        .background(background, in: Capsule())
+        .accessibilityElement(children: .combine)
         .lineLimit(1).minimumScaleFactor(0.67)
     }
 
@@ -263,7 +302,8 @@ struct CardContent: View {
 
     private var summarySize: CGFloat {
         // Keep room for the header, range caption and the existing action targets.
-        min(layout.range, max(16, (height - layout.actionHeight - layout.top - (layout.tight ? 32 : 39)) / 1.18))
+        let available = large ? summaryHeight : rangeRoom
+        return min(layout.range, max(13, (available - (condensed ? 1 : detailLabel + 4)) / 1.1))
     }
 
     private var summaryCaption: String {
@@ -278,10 +318,10 @@ struct CardContent: View {
         let charging = item.chargeStatus == "charging"
         let power = charging ? item.power.flatMap { $0.isEmpty ? nil : $0 } : nil
         let fuel = large ? item.fuel.flatMap { $0.isEmpty ? nil : $0 } : nil
-        return VStack(alignment: .trailing, spacing: fuel != nil ? 1 : compact ? 2 : 5) {
+        return VStack(alignment: .trailing, spacing: fuel != nil ? 1 : compact || inlineRows > 0 ? 2 : 5) {
             HStack(spacing: 3) {
                 if !small || width >= 144 {
-                    icon("battery", size: small || (large && compact) ? 16 : 22)
+                    icon(condensed && charging ? "plug" : "battery", size: small || condensed || (large && compact) ? 16 : 22)
                         .foregroundStyle(WidgetSnapshot.missing(item.soc) ? muted : powerColor)
                 }
                 battery
@@ -292,18 +332,22 @@ struct CardContent: View {
                     Text(fuel).font(.system(size: detailLabel)).monospacedDigit().foregroundStyle(muted)
                 }.accessibilityElement(children: .ignore).accessibilityLabel("油量 " + fuel)
             }
-            HStack(spacing: 3) {
-                if !small || width >= 144 { icon("plug", size: small ? 10 : 12) }
-                Text(power ?? item.charging ?? "状态未知").font(.system(size: small ? 10 : detailLabel))
+            if !condensed {
+                HStack(spacing: 3) {
+                    if !small || width >= 144 { icon("plug", size: small ? 10 : 12) }
+                    Text(power ?? item.charging ?? "状态未知").font(.system(size: small ? 10 : detailLabel))
+                }
+                .foregroundStyle(charging || item.chargeStatus == "done" ? accent : muted)
             }
-            .foregroundStyle(charging || item.chargeStatus == "done" ? accent : muted)
         }
     }
 
     private var summary: some View {
         HStack(spacing: small ? 2 : 6) {
             VStack(alignment: .leading, spacing: layout.tight ? 0 : 2) {
-                Text(summaryCaption).font(.system(size: small ? 10 : detailLabel)).foregroundStyle(muted)
+                if !condensed {
+                    Text(summaryCaption).font(.system(size: small ? 10 : detailLabel)).foregroundStyle(muted)
+                }
                 if WidgetSnapshot.missing(item.range) {
                     Text("暂无续航").font(.system(size: small ? 11 : 14)).foregroundStyle(muted)
                 } else {
@@ -319,43 +363,108 @@ struct CardContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var metrics: some View {
-        VStack(spacing: shortDetails ? 2 : 5) {
-            metric("车门", value: item.locked == "锁状态未知" ? "—" : item.locked ?? "—")
-            metric("车内温度", value: item.inside ?? "—", unit: "℃")
-            if let distance = item.odometer, !distance.isEmpty {
-                metric("总里程", value: distance, unit: "km")
+    private var doorStatus: String {
+        item.locked == "锁状态未知" ? "—" : item.locked ?? "—"
+    }
+
+    private func column(_ keys: [WidgetField]) -> some View {
+        VStack(spacing: chipGap) {
+            ForEach(keys, id: \.self) { key in
+                switch key {
+                case .tires: tireReadings
+                case .doors: metric("车门", value: doorStatus)
+                case .temperature: metric("车温", value: item.inside ?? "—", unit: "℃")
+                case .mileage: metric("里程", value: item.odometer ?? "—", unit: "km")
+                }
             }
         }
     }
 
     private var details: some View {
-        HStack(spacing: bodyWidth * 0.035) {
+        let keys = fields
+        // Without the map, keep the selected reading order down the left
+        // column and then the right. Four tyre readings take up a column.
+        let split = keys.first == .tires ? 1 : keys.last == .tires ? keys.count - 1 : (keys.count + 1) / 2
+        return HStack(spacing: bodyWidth * 0.035) {
             if item.canLocate == true {
-                VStack(alignment: .leading, spacing: shortDetails ? 5 : 12) {
-                    tireReadings
-                    metrics
-                }.frame(width: bodyWidth * 0.47)
+                column(keys).frame(width: bodyWidth * 0.5 + 7).padding(.leading, -7)
                 location.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if keys.count > 1 {
+                column(Array(keys.prefix(split))).padding(.leading, -7)
+                column(Array(keys.dropFirst(split))).padding(.trailing, -7)
             } else {
-                tireReadings
-                metrics
+                column(keys).frame(maxWidth: 220)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func inlineReading(_ field: WidgetField, width: CGFloat) -> some View {
+        let alert = field == .tires && item.tireAlert == true
+        let label: String, value: String, unit: String
+        switch field {
+        case .tires:
+            label = "胎压"
+            let lowest = item.tireBars?.compactMap { Double($0) }.filter { $0.isFinite && $0 >= 0 }.min()
+            value = alert ? "异常" : lowest.map { String(format: "%.2f", $0) } ?? "—"
+            unit = alert ? "" : "bar"
+        case .doors:
+            label = "车门"
+            value = doorStatus
+            unit = ""
+        case .temperature:
+            label = "车温"
+            value = (item.inside ?? "—").replacingOccurrences(of: ".0℃", with: "℃")
+            unit = ""
+        case .mileage:
+            label = "里程"
+            let distance = (item.odometer ?? "—").replacingOccurrences(of: " km", with: "")
+            value = width < 79 ? distance.replacingOccurrences(of: ",", with: "") : distance
+            unit = "km"
+        }
+        let size = max(8, min(small ? 10 : 12, inlineHeight * 0.65, width / 6.3))
+        let warning = color("sentry")
+        return HStack(spacing: 2) {
+            if width >= 56 || alert {
+                Text(label).font(.system(size: max(8, size * 0.84))).foregroundStyle(alert ? warning : muted)
+            }
+            Text(value).font(.system(size: size, weight: .semibold)).monospacedDigit().foregroundStyle(alert ? warning : ink)
+            if !unit.isEmpty && (width >= 79 || width < 56) {
+                Text(unit).font(.system(size: size * 0.85)).foregroundStyle(muted)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 2)
+        .frame(maxWidth: .infinity).frame(height: inlineHeight)
+        .background(background, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((field == .tires && !alert ? "最低胎压" : label) + " " + value + " " + unit)
+    }
+
+    private func inlineRow(_ keys: [WidgetField]) -> some View {
+        let count = CGFloat(max(1, keys.count))
+        let width = (bodyWidth + 10 - 3 * (count - 1)) / count
+        return HStack(spacing: 3) {
+            ForEach(keys, id: \.self) { field in inlineReading(field, width: width) }
+        }
+        .padding(.horizontal, -5).padding(.top, 2)
+    }
+
     private var vehicle: some View {
         VStack(spacing: 0) {
-            // Lay out in inverse-scaled bounds first. Both the card margins and
-            // the action row retain their original geometry at every scale.
+            // Zoom inside the overview, independent of the tappable action row.
             GeometryReader { area in
                 VStack(spacing: 0) {
-                    header
-                    if large {
-                        summary.frame(height: shortDetails ? 48 : 66)
-                        details.padding(.top, shortDetails ? 2 : 6)
+                    header.frame(height: compact ? 14 : 16)
+                    if large && (item.canLocate == true || !fields.isEmpty) {
+                        summary.frame(height: summaryHeight)
+                        details.padding(.top, compact ? 2 : 4)
                     } else {
                         summary
+                        if inlineRows == 2 {
+                            inlineRow(Array(fields.prefix(2)))
+                            inlineRow(Array(fields.dropFirst(2)))
+                        } else if inlineRows == 1 {
+                            inlineRow(fields)
+                        }
                     }
                 }
                 .frame(width: area.size.width / upperScale, height: area.size.height / upperScale)
@@ -363,15 +472,13 @@ struct CardContent: View {
             }
             .padding(.horizontal, layout.contentSide)
             .padding(.top, layout.top)
-            .padding(.bottom, layout.tight ? 2 : large ? (compact ? 6 : 12) : 3)
+            .padding(.bottom, bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if large && item.canLocate == true { mapBackground(mapImage) }
             }
             .background(color("overview")).clipped()
             actions.padding(.horizontal, layout.side)
-                .padding(.top, small || compact ? 0 : 3)
-                .padding(.bottom, layout.tight ? 1 : small || compact ? 3 : 5)
                 .background(background).layoutPriority(1)
         }
     }

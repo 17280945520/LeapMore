@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { pairNativeRecords, verifyNativeRecords, shows } from './backend-integration.mjs';
+import { capture, pairNativeRecords, verifyNativeRecords, shows } from './backend-integration.mjs';
 import { browser, wait } from './cdp.mjs';
 
-export function installFixture(records) {
+export function installFixture(records, harmony = false) {
   const vehicle = { id: 'car', vin: records?.vin ?? 'TEST0000000000000', model: 'C10', carType: 'C10', boundOwner: true };
   const expiresAt = Date.now() + 86400000;
   const credentials = { account: { userId: 'owner', token: 'fixture', expiresAt }, deviceId: 'fixture', vehicles: [vehicle],
@@ -21,12 +21,19 @@ export function installFixture(records) {
   };
   const listeners = new Map();
   const key = { enabled: true, pending: true, firstDiscovery: true, connectionIssue: true, running: true, autoUnlock: true, autoLock: true };
-  const candidates = ['111111', '222222'].map(end => ({ name: '车辆蓝牙', id: '00000000-0000-4000-8000-000000' + end }));
+  const candidates = ['111111', '222222'].map((end, i) => ({
+    name: '车辆蓝牙', id: '00000000-0000-4000-8000-000000' + end,
+    ...(harmony && { ordinal: i + 1, signal: i ? -53 : -74, minor: i ? 9 : 8 }),
+  }));
   const selections = window.selections = [];
   const disconnected = window.disconnected = [];
   const migration = window.migration = [];
   let session = {}, attempt;
-  window.webkit = { messageHandlers: { bridge: {} } };
+  if (harmony) {
+    window.CapacitorCustomPlatform = { name: 'openharmony' };
+    methods.LeapNet = ['request'];
+    methods.LeapSettings.push('setBackState', 'addListener', 'removeListener');
+  } else window.webkit = { messageHandlers: { bridge: {} } };
   window.Capacitor = {
     PluginHeaders: Object.entries(methods).map(([name, list]) => ({ name, methods: list.map(name =>
       ({ name, rtype: name === 'addListener' ? 'callback' : 'promise' })) })),
@@ -47,7 +54,7 @@ export function installFixture(records) {
         if (method === 'get') return { value: vault.get(options.key) };
         return {};
       }
-      if (plugin === 'CapacitorHttp') {
+      if (plugin === 'CapacitorHttp' || plugin === 'LeapNet') {
         const url = new URL(options.url);
         const path = url.pathname;
         if (records && url.origin === records.url && url.hostname === '127.0.0.1' && path.startsWith('/api/')) {
@@ -62,7 +69,8 @@ export function installFixture(records) {
           data = { bluetoothKey: { vin: vehicle.vin, ecdhPublicKey: 'fixture', passwordCard: 'fixture', plainText: 'fixture', signResult: 'fixture' } };
         }
         if (path.endsWith('/commonConfig')) data = { vin: vehicle.vin, config: { 4: { mac: '123456789abc' } } };
-        return { status: 200, data: { code: 0, data } };
+        const result = { code: 0, data };
+        return { status: 200, data: harmony ? JSON.stringify(result) : result };
       }
       if (plugin !== 'VehicleBluetooth') return {};
       if (method === 'removeListener') listeners.delete(options.callbackId);
@@ -119,7 +127,7 @@ export function installFixture(records) {
   };
 }
 
-export async function checkIOSBluetooth(b, records) {
+export async function checkIOSBluetooth(b, records, harmony = false) {
   async function until(check) {
     for (let i = 0; i < 100; i++) {
       if (await b.run(check)) return;
@@ -130,6 +138,7 @@ export async function checkIOSBluetooth(b, records) {
   const sheet = '.bluetooth-key-card dialog[open]';
   async function choose() {
     await until(`document.querySelectorAll('${sheet} .row').length === 2`);
+    if (harmony && await b.run('window.selections.length === 0')) await capture(b, 'harmony-key-picker', false);
     // Wait for the touch target to settle even while the recordings screen is busy.
     let point;
     const probe = `(() => {
@@ -156,7 +165,7 @@ export async function checkIOSBluetooth(b, records) {
   const fixture = records ? { url: records.url, vin: records.vin } : null;
   await b.send('Network.enable');
   await b.send('Network.setBlockedURLs', { urls: ['https://*', 'http://*.leapmotor.com/*', 'http://*.leapmotor.cn/*'] });
-  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + installFixture.toString() + ')(' + JSON.stringify(fixture) + ')' });
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + installFixture.toString() + ')(' + JSON.stringify(fixture) + ',' + harmony + ')' });
   await b.navigate(origin + (records ? '/#/records-source' : '/#/home?panel=control'));
   if (records) {
     await pairNativeRecords(b, records);
@@ -174,10 +183,11 @@ export async function checkIOSBluetooth(b, records) {
   await choose();
   await until('window.selections.length === 2');
   const status = `document.querySelector('${sheet} [role=status]')?.innerText`;
-  await until(`${status}?.includes('连接') && ${status}?.includes('222222')`);
+  const device = harmony ? '设备 2' : '222222';
+  await until(`${status}?.includes('连接') && ${status}?.includes('${device}')`);
   await b.run('window.acceptSelection()');
   await wait(100);
-  assert.match(await b.run(status), /222222/);
+  assert.ok((await b.run(status)).includes(device));
   assert.equal(await b.run(`document.querySelectorAll('${sheet} button.row:enabled').length`), 0);
   await b.click(sheet + ' .btn.secondary');
   await until(`document.body.innerText.includes('已取消') && !!document.querySelector('${sheet} .btn.accent')`);
@@ -194,6 +204,7 @@ export async function checkIOSBluetooth(b, records) {
   const selections = await b.run('window.selections');
   assert.equal(new Set(selections.map(s => s.sessionId)).size, 4);
   assert.ok(selections.every(s => s.candidateId.endsWith('222222')));
+  if (harmony) await capture(b, 'harmony-key', false);
   await b.run('location.hash = "/states"');
   await until(`document.querySelector('.bluetooth-diagnostics summary')?.innerText.includes('系统错误码 7')`);
   await b.click('.bluetooth-diagnostics summary');
@@ -262,11 +273,11 @@ export async function checkIOSBluetooth(b, records) {
     }
   }
   assert.deepEqual(b.errors, []);
-  console.log('iOS Bluetooth selection, retry, cancellation, timeout, confirmation, diagnostic exports and paused migration passed');
+  console.log(harmony ? 'HarmonyOS' : 'iOS', 'Bluetooth selection, retry, cancellation, timeout, confirmation, diagnostic exports and paused migration passed');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const b = await browser('about:blank', 390, 844);
-  try { await checkIOSBluetooth(b); }
+  try { await checkIOSBluetooth(b, null, process.argv.includes('--harmony')); }
   finally { await b.close(); }
 }

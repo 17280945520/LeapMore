@@ -1,5 +1,5 @@
 import { unproject, tileSize as TILE } from './amapProjection';
-import type { MapStyle } from './AmapView';
+import type { MapStyle } from './mapStyle';
 import type { Viewport } from './AmapWebMap';
 
 const VECTOR = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';

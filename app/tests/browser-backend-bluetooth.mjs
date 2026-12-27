@@ -12,6 +12,7 @@ export function installFixture(platform, kind, diagnostics = false) {
     source: 'live', shared: true, boundOwner: false, commandRights: ['110'], shareExpiresAt: 0,
     backendAccess: { bluetoothStatus:true, historyOnly:false, media:false },
     grants: { control: true, location: false, mileage: false } };
+  if (lab?.recovery) vehicle.backendAccess.keyRecovery = 'manual-v1';
   const vehicles = [{ ...vehicle, id: 'first', vin: 'TEST0000000000001' }, vehicle];
   const backend = { kind, url, instanceId: 'fixture', deviceId: 'phone', accountScope: 'backend:fixture:phone',
     token: 'synthetic-device-test-only', vehicles };
@@ -83,6 +84,7 @@ export function installFixture(platform, kind, diagnostics = false) {
     };
   }
   if (platform === 'ios') window.webkit = { messageHandlers: { bridge: {} } };
+  else if (platform === 'openharmony') window.CapacitorCustomPlatform = { name: 'openharmony' };
   else window.androidBridge = {};
   const methods = {
     LeapVault: ['get', 'set', 'remove', 'pausedKeyStatus'], CapacitorHttp: ['request'],
@@ -91,6 +93,10 @@ export function installFixture(platform, kind, diagnostics = false) {
       'enrollKey', 'setKeyZone', 'disableKey', 'setLock', 'addListener', 'removeListener'],
     LeapSettings: ['setEdgeBackEnabled', 'checkBluetooth', 'openLeapmotorApp', 'saveText', 'saveCsv'],
   };
+  if (platform === 'openharmony') {
+    methods.LeapNet = ['request'];
+    methods.LeapSettings.push('addListener','removeListener','setBackState');
+  }
   if (diagnostics) methods.DelegatedVehicleBluetooth = ['getKeyDiagnostics'];
   if (lab?.driver) methods.DelegatedVehicleBluetooth = lab.methods;
   if (lab?.backend) methods.LeapLan = ['post'];
@@ -143,6 +149,17 @@ export function installFixture(platform, kind, diagnostics = false) {
         if (options.key === 'leapmore-backend') return { value: JSON.stringify(backend) };
         if (options.key === 'ha-credential') return { value: JSON.stringify({ access: 'fixture-ha', origin: url }) };
       }
+      if (plugin === 'LeapNet') {
+        if (!options.noRedirect) failures.push('redirects');
+        if (lab?.backend && options.url === lab.backend.url + '/api/leapmotor/lan/v1') {
+          const envelope = await lab.lan({base:lab.backend.url,body:options.body,timeoutMs:options.timeoutMs});
+          return {status:200,data:envelope.data};
+        }
+        const response = await window.Capacitor.nativePromise('CapacitorHttp','request',{
+          ...options, data:options.body ? JSON.parse(options.body) : undefined,
+        });
+        return {status:response.status, data:JSON.stringify(response.data)};
+      }
       if (plugin === 'CapacitorHttp') {
         const endpoint = new URL(options.url);
         if (endpoint.origin === 'https://leapmore.mirato66.cloud' && options.method === 'GET' &&
@@ -169,7 +186,7 @@ const main = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1
 if (main && process.argv.includes('--delegation')) {
   const { checkDelegation } = await import('./c10-delegation.mjs');
   await checkDelegation(installFixture);
-} else if (main) for (const kind of ['server', 'ha']) for (const platform of ['ios', 'android']) {
+} else if (main) for (const kind of ['server', 'ha']) for (const platform of process.argv.includes('--harmony') ? ['openharmony'] : ['ios', 'android']) {
   const b = await browser('about:blank', 390, 844);
   async function until(expression) {
     for (let i = 0; i < 100; i++) {

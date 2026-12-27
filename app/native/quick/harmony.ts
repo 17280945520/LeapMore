@@ -1,6 +1,6 @@
 import { run, type QuickHost } from './worker';
 
-interface HarmonyWidgetHost extends QuickHost {
+export interface HarmonyWidgetHost extends QuickHost {
   digest(data: Uint8Array): Promise<Uint8Array>;
   sign(key: Uint8Array, data: Uint8Array): Promise<Uint8Array>;
   encrypt(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array>;
@@ -12,7 +12,7 @@ interface HarmonyWidgetHost extends QuickHost {
 declare let widgetHost: HarmonyWidgetHost | undefined;
 declare let widgetEnvironment: ReturnType<typeof environment> | undefined;
 
-function environment(host: HarmonyWidgetHost) {
+export function environment(host: Omit<HarmonyWidgetHost, keyof QuickHost>) {
   return {
     TextEncoder: class { encode(value: string) { return host.encode(value); } },
     btoa: (value: string) => host.toBase64(Uint8Array.from(value, char => char.charCodeAt(0))),

@@ -14,6 +14,17 @@ const remote = { version: 1, at, historyOnly: false, check: 'ok', device: secret
     stage: 'configuration', steps: [{ stage: 'profile', ms: 200 }], comment: secret },
     { kind: 'history', at, ms: 25, result: 'ok', stage: 'response', steps: [] }] };
 
+test('a pending phone key records only the known outcome field, never a backend value', () => {
+  for (const field of ['result', 'status', 'code', secret]) {
+    const entry = { ...remote.recent[0], stage: 'issue', purpose: 'enroll', field, result: 'bluetooth_signature' };
+    const report = backendReport({ ...remote, recent: [entry] }, false);
+    const text = diagnosticText(report.fields, []);
+    assert.match(text, /签名校验异常.*待确认/);
+    assert.equal(text.includes('异常字段 ' + field), field !== secret);
+    assert.doesNotMatch(text, /token-private|TEST000|02:11/);
+  }
+});
+
 test('synced diagnostics show authorized timing, not server-provided strings or sensitive fields', () => {
   const report = backendReport(remote, false);
   assert.equal(report.fields['service.reportLagSeconds'], '12');

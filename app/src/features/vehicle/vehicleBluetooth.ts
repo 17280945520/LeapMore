@@ -61,7 +61,7 @@ const issuerDriver = registerPlugin<IssuerDriver>('DelegatedVehicleBluetooth');
 
 export function keyDiagnosticsReader(accountId: string, vin?: string) {
   const paired = accountId.startsWith('backend:');
-  if (!accountId || !vin || !['ios', 'android'].includes(Capacitor.getPlatform()) ||
+  if (!accountId || !vin || !['ios', 'android', 'openharmony'].includes(Capacitor.getPlatform()) ||
       !Capacitor.isPluginAvailable(paired ? 'DelegatedVehicleBluetooth' : 'VehicleBluetooth')) return;
   return async () => {
     const operations = appKeyRuns(accountId, vin);
@@ -96,15 +96,16 @@ export function useVehicleBluetooth() {
   const demo = allowed && m.simulated;
   const hasDriver = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('VehicleBluetooth');
   const android = Capacitor.getPlatform() === 'android';
-  const ios = Capacitor.getPlatform() === 'ios';
-  const delegated = backend && (android || ios) && Capacitor.isNativePlatform() && !m.expired &&
+  const harmony = Capacitor.getPlatform() === 'openharmony';
+  const picker = harmony || Capacitor.getPlatform() === 'ios';
+  const delegated = backend && (android || picker) && Capacitor.isNativePlatform() && !m.expired &&
     !!m.backendClient && m.profileScope.startsWith('backend:') && eligibleForDelegation(m.vehicle, m.vehicleId) &&
     Capacitor.isPluginAvailable('DelegatedVehicleBluetooth');
   const accountId = delegated ? m.profileScope : directBluetoothAccount(m.mode, m.profileScope);
   const driver = delegated ? issuerDriver : directDriver;
   const native = delegated || (m.mode === 'cloud' && !!vin && !m.expired && !!m.client && !!accountId && hasDriver);
-  const live = !backend && native && allowed && !android && !ios;
-  const keyLive = native && (android || ios) && !keyIssue;
+  const live = !backend && native && allowed && !android && !picker;
+  const keyLive = native && (android || picker) && !keyIssue;
   const [session, setSession] = useState<VehicleSession | null>(null);
   const [key, setKey] = useState<(Identity & KeyRuntime) | null>(null);
   const [withdrawn, setWithdrawn] = useState<string>();
@@ -141,7 +142,7 @@ export function useVehicleBluetooth() {
       }).catch(() => {});
     };
     const listeners = native ? [driver.addListener('sessionChanged', refresh), driver.addListener('lockStateChanged', refresh)] : [];
-    if (keyLive && ios) {
+    if (keyLive && picker) {
       listeners.push(driver.addListener('keyProgress', result => {
         const operation = connecting.current;
         if (active && operation && operation.id === result.sessionId) operation.watch?.progress(result.stage, result.attempt);
@@ -170,7 +171,7 @@ export function useVehicleBluetooth() {
       keyLink.current = '';
       if (sessionId && !operation?.authorizing) void driver.disconnectKey({ sessionId }).catch(() => {});
     };
-  }, [vin, accountId, native, keyLive, shared, ios, delegated, driver, binding]);
+  }, [vin, accountId, native, keyLive, shared, picker, delegated, driver, binding]);
   const keyConfig = keyLive && key?.vin === vin && key.accountId === accountId ? key : null;
   const grant = delegated && keyConfig?.enabled ? keyConfig.grantId : undefined;
   const until = delegated && keyConfig?.enabled ? keyConfig.validUntil : undefined;
@@ -254,7 +255,7 @@ export function useVehicleBluetooth() {
     const { signal } = operation.abort;
     const trace = startKeyTrace(accountId, vin, !enroll ? 'connect' : delegated && keyConfig?.paused ? 'continue' : 'enroll');
     try {
-      if (android && !enroll) {
+      if ((android || harmony) && !enroll) {
         trace('radio');
         const radio = await (delegated ? waitForKeyStep(signal, Math.min(until!, Date.now() + 30_000),
           () => nativeSettings.checkBluetooth({ request: true })) : nativeSettings.checkBluetooth({ request: true }));
@@ -286,7 +287,7 @@ export function useVehicleBluetooth() {
           };
           if (enroll) {
             trace('ticket');
-            ticket = await requestBluetoothKey(cloud, m.vehicleId, vin, signal, ios ? 'ios' : 'android', refreshGrant);
+            ticket = await requestBluetoothKey(cloud, m.vehicleId, vin, signal, harmony ? 'openharmony' : picker ? 'ios' : 'android', refreshGrant);
           } else {
             // Recheck a shared grant before changing the settings of an enrolled key.
             await refreshGrant(await cloudClient(cloud).getVehicles());
@@ -331,7 +332,7 @@ export function useVehicleBluetooth() {
         keyLink.current = '';
         setSession(null);
         setKey(saved);
-        if (android) {
+        if (android || harmony) {
           void nativeSettings.checkBluetooth({ request: true }).then(async () => {
             if (!current('key', saved.grantId)) return;
             const revisionAtRead = revision.current;
@@ -341,22 +342,22 @@ export function useVehicleBluetooth() {
         }
         return;
       }
-      // iOS keeps connectKey pending while selectKeyDevice runs as a separate
+      // The device picker keeps connectKey pending while selectKeyDevice runs as a separate
       // bridge call. Neither the picker nor a stale callback can extend a grant.
-      if (ios) operation.watch = watchKeyConnection(signal, Math.min(shareUntil, until ?? Number.MAX_SAFE_INTEGER), stage => {
+      if (picker) operation.watch = watchKeyConnection(signal, Math.min(shareUntil, until ?? Number.MAX_SAFE_INTEGER), stage => {
         if (connecting.current === operation) setPairing(previous =>
           stage === 'scanning' ? { candidates: [], stage } : { ...previous, stage });
       });
       const connectPhone = () => {
         trace('link');
-        const connection = driver.connectKey({ ...request, usePairedKey: true, ...(ios && rescan && { rescan: true }) });
+        const connection = driver.connectKey({ ...request, usePairedKey: true, ...(picker && rescan && { rescan: true }) });
         return operation.watch ? Promise.race([connection, operation.watch.failure]) : connection;
       };
-      const result = await (delegated && !ios ? waitForKeyStep(signal, until!, connectPhone) : connectPhone());
+      const result = await (delegated && !picker ? waitForKeyStep(signal, until!, connectPhone) : connectPhone());
       operation.watch?.stop();
       signal.throwIfAborted();
       trace('confirm');
-      if (!current('key') || (ios && Date.now() >= shareUntil) ||
+      if (!current('key') || (picker && Date.now() >= shareUntil) ||
           !matches(result, { vin, accountId }) || authenticatedKeySession(result) !== operation.id ||
           (delegated && (!current('key') || !confirmedKeyLease(result.passiveKey, keyConfig, shareUntil, 'connect'))) ||
           !result.passiveKey?.enabled || result.passiveKey.autoUnlock !== mode.autoUnlock || result.passiveKey.autoLock !== mode.autoLock) {

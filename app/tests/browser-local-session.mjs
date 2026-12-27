@@ -1,3 +1,4 @@
+import { swipeWidget } from './widget-preview.mjs';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, createHmac } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -1322,9 +1323,17 @@ sessionTests: try {
     await until(tab, '!!document.querySelector(\'[aria-label="高德地图 Key"]\')');
     await fill(tab, '高德地图 Key', '1'.repeat(32));
     await until(tab, 'document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
+    await tab.run('location.hash="/home"');
+    await until(tab, 'document.querySelector(".home-map-title")?.textContent.endsWith("100号验收车位")');
+    assert.ok(await tab.run(`(() => {
+      const label = document.querySelector('.home-map-title');
+      return label.scrollWidth > label.clientWidth && getComputedStyle(label).direction === 'rtl' &&
+        getComputedStyle(label).textOverflow === 'ellipsis' && label.querySelector('bdi').dir === 'ltr';
+    })()`), '窄屏应从左侧省略地址并保持门牌号顺序');
+    const before = reverseLookups.length;
     await tab.run('location.hash="/location"');
     await text(tab, /上海市浦东新区锦绣路100号验收车位/);
-    const before = reverseLookups.length;
+    assert.equal(reverseLookups.length, before, '首页和位置页共用同一份地址');
     await tab.run('location.hash="/climate"');
     await until(tab, 'document.querySelector(".climate-weather")?.getAttribute("aria-label") === "室外 18℃ 多云"');
     assert.equal(reverseLookups.length, before);
@@ -1652,7 +1661,8 @@ sessionTests: try {
   const quickStates = () => tab.run(`Array.from(document.querySelectorAll('.hero-actions .circ'), button =>
     [button.parentElement.hasAttribute('data-open'), button.getAttribute('aria-description'), button.disabled])`);
   assert.deepEqual(await quickStates(), [
-    [true, '车门未锁', false], [true, '后备箱未关', false], [true, '未关，开度未知', false], [true, '遮阳帘未关', false],
+    // The direct session still has a one-hour-old vehicle report. Window control needs a fresh report.
+    [true, '车门未锁', false], [true, '后备箱未关', false], [true, '未关，开度未知', true], [true, '遮阳帘未关', false],
   ]);
   const lockButton = '.hero-actions .circ:first-child';
   const confirmControl = async () => {
@@ -1697,6 +1707,7 @@ sessionTests: try {
   reportedAt += 1;
   await tab.click('.home [data-pull-refresh]');
   await until(tab, '!!document.querySelector(".lock-state[data-unlocked]")');
+  assert.deepEqual((await quickStates())[2], [true, '未关，开度未知', false], '新鲜车况允许主动选择开度');
   await tab.run('location.hash="/widget-action?action=unlock"');
   await text(tab, /车门已解锁/);
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false, 'Unlock must never offer to lock the car');
@@ -2344,10 +2355,10 @@ sessionTests: try {
       const otherTab = charging ? 'trips' : 'charges';
       await tab.run(`location.hash="/records?tab=${activeTab}"`);
       await until(tab, '!!document.querySelector(".record-panel .recording")');
-      assert.equal(await tab.run('document.querySelector(".recording b").textContent'), charging ? '正在记录充电' : '正在记录行程');
+      assert.equal(await tab.run('document.querySelector(".recording b").textContent'), charging ? '正在记录充电' : '记录中');
       assert.deepEqual(await tab.run('[...document.querySelectorAll(".recording dd")].map(e => e.textContent)'),
         charging ? second === 28 ? ['78.0%', '0.0 kWh', '6.4 kW'] : ['79.0%', '0.7 kWh', '6.4 kW'] :
-          second === 6 ? ['35 km/h', '0.0 km'] : ['40 km/h', '3.0 km']);
+          second === 6 ? ['0.0 km', '0 分钟', '35 km/h'] : ['3.0 km', '0 分钟', '40 km/h']);
       await tab.run(`location.hash="/records?tab=${otherTab}"`);
       await until(tab, `document.querySelector('.record-panel')?.getAttribute('aria-labelledby') === 'record-tab-${charging ? 0 : 1}'`);
       assert.equal(await tab.run('document.querySelectorAll(".recording").length'), 0);
@@ -2413,7 +2424,8 @@ sessionTests: try {
   };
   const showFeeDetails = async () => {
     await openRecordData();
-    await tab.click('.trip-metrics-handle'); await wait(280);
+    if (await tab.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=false]")')) await tab.click('.trip-metrics-handle');
+    await until(tab, '!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")');
   };
   await tab.run(`location.hash="/trips/live-${sampleStart + 6000}"`);
   await until(tab, '!!document.querySelector(".record-detail-content .trip-legs")');
@@ -2423,7 +2435,13 @@ sessionTests: try {
   await text(tab, new RegExp(amapAddress));
   assert.equal(await tab.run(`document.querySelectorAll('.trip-leg small').length`), 0);
   await text(tab, /1\.3\s*kWh/);
-  await text(tab, /80\.0% → 78\.0%/);
+  assert.equal(await tab.run('document.querySelectorAll(".trip-info .tm").length'), 3);
+  await tab.click('.trip-metrics-handle');
+  await until(tab, '!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")');
+  assert.equal(await tab.run('document.querySelectorAll(".trip-info .tm").length'), 14);
+  await text(tab, /消耗电量\s*2\.0\s*%/);
+  await text(tab, /起始电量\s*80\.0\s*%/);
+  await text(tab, /结束电量\s*78\.0\s*%/);
   assert.equal(await tab.run('document.querySelector(".record-detail-header .src-badge").textContent'), '零跑云');
   assert.doesNotMatch(await tab.run('document.querySelector(".trip-info").innerText'), /零跑云车况采样|轨迹或采样有缺口/);
   await tab.run(`location.hash="/charges/sampled-charge-${sampleStart + 28000}"`);
@@ -2436,7 +2454,7 @@ sessionTests: try {
   await text(tab, /电池最低温\s*-2\.5\s*°C/);
   await until(tab, `document.querySelector('.charge-place-value')?.textContent === ${JSON.stringify(amapAddress)}`);
   await tab.run(`location.hash="/charges/official-${started}-${ended}"`);
-  await until(tab, 'document.querySelector(".charge-info")?.textContent.includes("官方充入电量")');
+  await until(tab, 'document.querySelector(".record-detail-title b")?.textContent === "23.5"');
   await showFeeDetails();
   await text(tab, /官方充入电量/);
   assert.equal(await tab.run('document.querySelector(".charge-place-value").textContent'), '31.12345, 121.23456');
@@ -2526,6 +2544,12 @@ sessionTests: try {
   assert.doesNotMatch(txt.csv, /fixture-car|LFB1A2B3C4D000001|13800001234|private-model-url|fixture-device|local-session-test-account/);
   await click(tab, '结束检测');
   await tab.run('location.hash="/records-source"');
+  const toggleSource = async (selector, phone, sync) => {
+    await tab.run('location.hash="/records-source"');
+    await until(tab, `!!document.querySelector(${JSON.stringify(selector + ':enabled')})`);
+    await tab.click(selector);
+    await until(tab, sourceIs(phone, sync));
+  };
   if (hybridHA) {
     const overlap = new URLSearchParams({ tripStart:sampleStart + 6000, tripEnd:sampleStart + 18_000,
       chargeStart:sampleStart + 28_000, chargeEnd:sampleStart + 44_000 });
@@ -2555,14 +2579,10 @@ sessionTests: try {
     await tab.run(`location.hash="/trips/live-${sampleStart + 6000}"`);
     await until(tab, 'document.querySelector(".record-detail-header .src-badge")?.textContent === "HA"');
     await tab.run(`location.hash="/charges/sampled-charge-${sampleStart + 28000}"`);
-    await until(tab, 'document.querySelector(".record-detail-header .src-badge")?.textContent === "HA"');
+    // The old phone URL resolves to the matching AC session without a source badge.
+    await until(tab, 'document.querySelector(".charge-info")?.textContent.includes("慢充")');
+    assert.equal(await tab.run('!!document.querySelector(".record-detail-header .src-badge")'), false);
     const setHA = mode => fetch(hybridHA + '/fixture-mode?mode=' + mode, { method:'POST' });
-    const toggleSource = async (selector, phone, sync) => {
-      await tab.run('location.hash="/records-source"');
-      await until(tab, `!!document.querySelector(${JSON.stringify(selector + ':enabled')})`);
-      await tab.click(selector);
-      await until(tab, sourceIs(phone, sync));
-    };
     await toggleSource(phoneSwitch, false, true);
     await tab.run('location.hash="/records?tab=charges"');
     await until(tab, 'document.querySelectorAll(".trip-row").length === ' + savedCharges.length);
@@ -2853,9 +2873,9 @@ sessionTests: try {
   await until(tab, 'document.querySelector(".hero-sentry")?.textContent === "哨兵模式"');
   await tab.run('location.hash="/widgets"');
   await until(tab, '!!document.querySelector(".widget-medium .sentry-indicator")');
-  for (const position of ['first', 'last']) {
-    await tab.click('.widget-picker button:' + position + '-child');
-    assert.equal(await tab.run('document.querySelector(".widget .sentry-indicator")?.textContent'), '哨兵模式');
+  for (const size of ['small', 'large']) {
+    await swipeWidget(tab, size);
+    assert.equal(await tab.run('document.querySelector(".widget-slide[aria-hidden=false] .sentry-indicator")?.textContent'), '哨兵模式');
   }
   await tab.run('location.hash="/control"');
   await until(tab, sentryButton + '?.matches(\'[aria-valuenow="1"]:enabled\')');
@@ -2869,7 +2889,7 @@ sessionTests: try {
   await until(tab, '!document.querySelector(".hero-sentry") && !!document.querySelector(".home .lock-state")');
   await tab.run('location.hash="/widgets"');
   await until(tab, '!!document.querySelector(".widget-medium")');
-  assert.equal(await tab.run('!!document.querySelector(".widget .sentry-indicator")'), false);
+  assert.equal(await tab.run('!!document.querySelector(".widget-slide[aria-hidden=false] .sentry-indicator")'), false);
   await tab.run('location.hash="/vehicle-manage"');
   await until(tab, '!!document.querySelector(".manage-vehicles .vcard[aria-pressed=true][aria-description*=车主账号]")');
   boundOwner = false;
@@ -2933,12 +2953,12 @@ sessionTests: try {
   await text(tab, /综合续航 · 383 km/);
   await tab.run('location.hash="/widgets"');
   await text(tab, /桌面卡片与快捷方式/);
-  await tab.click('.widget-picker button:last-child');
+  await swipeWidget(tab, 'large');
   await until(tab, '!!document.querySelector(".widget-large .widget-energy")');
   // The current large widget shows only the selected vehicle name in its header.
   assert.equal(await tab.run('document.querySelector(".widget-large .widget-vehicle b").textContent'), secondVehicle.nickName);
   assert.equal(await tab.run('!!document.querySelector(".widget-level.fuel")'), false);
-  assert.match(await tab.run('document.querySelector(".widget-range").innerText'), /383/);
+  assert.match(await tab.run('document.querySelector(".widget-large .widget-range").innerText'), /383/);
   await tab.run('location.hash="/energy"');
   await text(tab, /21.3/);
   assert.doesNotMatch(await tab.run('document.body.innerText'), /平均油耗/);

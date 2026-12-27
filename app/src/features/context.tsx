@@ -20,8 +20,10 @@ import { UnverifiedClearTarget } from '../data/ha/clearTarget';
 import { savedLedgerKey } from '../data/ha/cacheKeys';
 import { clearLegacyTransfer } from '../data/historyTransfer';
 import { clearVehicleArchive, pendingVehicleRows, storeVehicleRows, vehicleHistoryScope } from '../data/vehicleHistory';
-import { parkingPhotoPolicy } from './vehicle/parkingPhotoPolicy';
 import { useChargeFees } from './records/useChargeFees';
+import { parkingPhotoPolicy } from './vehicle/parkingPhotoPolicy';
+import { widgetLayouts, type WidgetLayouts } from './vehicle/widgetLayout';
+import { mapChoices, resolveMapStyle, type MapChoice } from './vehicle/mapStyle';
 import { allGrants, defaultRecordSource, defaultTariff, sourceUsesHA, sourceUsesPhone, themeAccents, themeModes, useSetting } from '../data/preferences';
 import type { Favorite, Grant, Source, ThemeAccent, ThemeMode } from '../data/preferences';
 import { loadStateIdentity, saveStateIdentity } from '../platform/stateIdentity';
@@ -50,7 +52,7 @@ import { useAutoCheckIn } from './settings/useAutoCheckIn';
 import { Capacitor } from '@capacitor/core';
 import { useHA } from '../data/useHA';
 import { useBackgroundVehicleRecorder } from '../data/phone';
-import { deleteDataset, readDataset, updateDataset } from '../data/localDatabase';
+import { deleteDataset, readDataset, readSetting, updateDataset } from '../data/localDatabase';
 import { clearLegacyPhoneRecording, hasBackgroundRecorder, recorder } from '../platform/recorder';
 import { failureFacts, failureLabels } from '../data/serviceFailure';
 import { readFailure, rememberFailure } from '../data/readDiagnostics';
@@ -149,7 +151,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const directPhoneChoice = useSetting('chosePhoneRecording', directSource[0] === 'phone');
   const backendPhoneChoice = useSetting('backend.chosePhoneRecording', backendSource[0] === 'phone');
   const [chosePhoneRecording, setChosePhoneRecording] = mode === 'backend' ? backendPhoneChoice : directPhoneChoice;
-  const phoneRecordingAvailable = Capacitor.getPlatform() !== 'openharmony';
+  const phoneRecordingAvailable = Capacitor.getPlatform() !== 'openharmony' || hasBackgroundRecorder();
   const source = !phoneRecordingAvailable && sourceUsesPhone(storedSource)
     ? sourceUsesHA(storedSource) ? 'ha' : defaultRecordSource
     : storedSource;
@@ -165,11 +167,15 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
   const themeAccent = Object.hasOwn(themeAccents, savedAccent) ? savedAccent : 'blue';
   const preferredTheme = useSystemTheme();
   const colorScheme = theme === 'system' ? preferredTheme : theme;
+  const [storedMap, setMapChoice] = useSetting<MapChoice>('mapStyle', 'system');
+  const mapChoice = mapChoices.includes(storedMap) ? storedMap : 'system';
+  const mapStyle = resolveMapStyle(mapChoice, colorScheme);
   const [baseTariff, setTariff] = useSetting('tariff', defaultTariff);
   // A null entry records an explicit skip without fixing a calculated default.
   const [vehicleEnergySettings, setVehicleEnergySettings] = useSetting<Record<string, VehicleEnergySettings | null>>('vehicleEnergy', {});
   const [favoriteSets, setFavoriteSets] = useSetting<Record<string, Favorite[]>>('favorites.v2', {});
-  const [widgetScale, setWidgetScale] = useSetting('widget.upperScale', 1);
+  const [savedLayouts, setWidgetLayouts] = useSetting<Partial<WidgetLayouts>>('widget.layouts', {});
+  const layouts = useMemo(() => widgetLayouts(savedLayouts, readSetting('widget.upperScale', 1)), [savedLayouts]);
   const [photoSettings, setPhotoSettings] = useSetting<Record<string, boolean>>('parkingPhoto.visible', {});
   const [widgetArtSettings, setWidgetArtSettings] = useSetting<Record<string, boolean>>('widget.vehicleArt', {});
   const [paintSets, setPaintSets] = useSetting<Record<string, { hex: string; name: string }>>('paint', {});
@@ -362,7 +368,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     let next: CarState;
     try {
       next = backendClient ? backendRecordingState(report.state, currentId, grants.location) :
-        mapState(currentId, vehicle.vin, report.payload, report.t03);
+        report.state ?? mapState(currentId, vehicle.vin, report.payload, report.t03);
     } catch { return; }
     showControlState(next);
     if (document.hidden && source === 'hybrid' && ha.connected && ha.config?.auto && !ha.expired) {
@@ -484,7 +490,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
           operation: 'native-recorder', ...responseShape(nativeReport.payload, vehicle.vin),
         }));
         const state = backendClient ? backendRecordingState(nativeReport.state, currentId, grants.location) :
-          mapState(currentId, vehicle.vin, nativeReport.payload, nativeReport.t03);
+          nativeReport.state ?? mapState(currentId, vehicle.vin, nativeReport.payload, nativeReport.t03);
         if (state.vehicleId !== currentId) throw new Error('车况与所选车辆不一致');
         return newestPermittedState(qc.getQueryData<CarState>(['cloud', 'state', cloudKey]), state);
       }
@@ -779,6 +785,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     chargeType: simulated ? 'ac' as const : liveState?.chargeType,
     chargeConnectorLocked: simulated ? !debug.chargeUnlocked && debug.charging !== 'unplugged' : liveState?.chargeConnectorLocked,
     power: simulated ? debug.charging === 'charging' ? demoChargePowerKw : 0 : liveState?.chargingPowerKw ?? null,
+    remainingChargeMinutes: simulated ? null : liveState?.remainingChargeMinutes ?? null,
     healthCharging: liveState?.healthCharging ?? null,
     climateOn: simulated ? false : liveState?.climateOn ?? null,
     climateTemp: liveState?.climateTempC ?? null,
@@ -1190,7 +1197,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     modelReport: live && !expired && scenario === 'normal' && cloudState.data?.vehicleId === currentId &&
       cloudState.data.freshness === 'fresh' ? cloudState.data : undefined,
     profileScope, autoCheckIn, readVehicleReport, localVehicleName, accountMaskedPhone: cloud?.account.maskedPhone,
-    colorScheme, systemColorScheme: preferredTheme, tariff, baseTariff, setTariff,
+    colorScheme, mapChoice, setMapChoice, mapStyle, systemColorScheme: preferredTheme, tariff, baseTariff, setTariff,
     batteryPacks, energySettings, powertrainInfo, rangeSource: range.source, rangeReadings: ranges,
     shouldGuideBatterySetup: (car: Vehicle) =>
       live && !!client && !expired && (!backend && !car.shared || car.grants?.mileage === true) &&
@@ -1230,8 +1237,7 @@ function useModel(widgetControl: boolean, setToast: (notice: Notice) => void) {
     },
     controlStateReady: cloudState.isSuccess,
     tireRange, setTireRange: (range: typeof tireRange) => setTireRanges(all => ({ ...all, [tireRangeKey]: range })),
-    widgetScale: Number.isFinite(widgetScale) ? Math.min(1.15, Math.max(.85, widgetScale)) : 1,
-    setWidgetScale,
+    widgetLayouts: layouts, setWidgetLayouts,
     parkingPhoto: { ...parkingPhoto, scope: favoriteKey },
     setShowParkingPhoto: (show: boolean) => {
       if (favoriteKey) setPhotoSettings(all => ({ ...all, [favoriteKey]: show }));
@@ -1288,6 +1294,13 @@ export function useNavigationModel() {
   return state;
 }
 
+// Keep the passive map layer independent of navigation and frequent telemetry
+// updates. A standalone export with no live map provider uses the day palette.
+const MapStyleContext = createContext<{ choice: MapChoice; setChoice: Model['setMapChoice']; style: Model['mapStyle'] }>({
+  choice: 'system', setChoice: () => {}, style: 'vector',
+});
+export const useMapStyle = () => useContext(MapStyleContext);
+
 const Context = createContext<Model | null>(null);
 export const ModelSnapshot = Context.Provider;
 // Notice expiry and the start of a background poll must not invalidate the
@@ -1297,8 +1310,12 @@ const ModelState = memo(function ModelState({ children, widgetControl, setToast 
 }) {
   const model = useModel(widgetControl, setToast);
   const navigation = useNavigationState(model);
+  const { mapChoice: choice, setMapChoice: setChoice, mapStyle: style } = model;
+  const map = useMemo(() => ({ choice, setChoice, style }), [choice, setChoice, style]);
   return <NavigationContext.Provider value={navigation}>
-    <Context.Provider value={model}>{children}</Context.Provider>
+    <MapStyleContext.Provider value={map}>
+      <Context.Provider value={model}>{children}</Context.Provider>
+    </MapStyleContext.Provider>
   </NavigationContext.Provider>;
 });
 

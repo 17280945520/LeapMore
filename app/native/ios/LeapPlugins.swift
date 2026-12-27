@@ -98,7 +98,10 @@ final class LeapBridgeViewController: CAPBridgeViewController, UIGestureRecogniz
         let location = gesture.location(in: view)
         let originX = (location.x - translation.x - view.bounds.minX) / view.bounds.width
         let originY = (location.y - translation.y - view.bounds.minY) / view.bounds.height
-        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback", data: "{\"edgePhase\":\"\(phase.rawValue)\",\"distance\":\(distance),\"originX\":\(originX),\"originY\":\(originY)}")
+        // The web process can receive the final two events in one batch.
+        // Use the recognizer's measured speed in points per millisecond.
+        let velocity = gesture.velocity(in: view).x / 1000
+        bridge?.triggerWindowJSEvent(eventName: "leapmore:edgeback", data: "{\"edgePhase\":\"\(phase.rawValue)\",\"distance\":\(distance),\"velocity\":\(velocity.isFinite ? velocity : 0),\"originX\":\(originX),\"originY\":\(originY)}")
     }
 }
 

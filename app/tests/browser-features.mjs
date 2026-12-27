@@ -64,7 +64,7 @@ try {
   await click('取消');
   await route('/home');
   await match(/充电管理/);
-  assert.equal(await b.run("document.querySelector('.home-map-link .home-map-title')?.textContent"), '车辆位置');
+  assert.equal(await b.run("document.querySelector('.home-map-link .home-map-title bdi')?.textContent"), '世纪公园·花木路');
   assert.equal(await b.run("!!document.querySelector('.map-card :is(.map-address,.map-time)')"), false);
   for (const [x, y] of [[.07, .15], [.12, .6], [.5, .51], [.94, .58]]) {
     await b.run(`(() => {
@@ -180,6 +180,7 @@ try {
     assert.equal(await b.run("window.checkedHomeViewer === document.querySelector('.home-model iframe') && window.checkedHomeViewerLoads === 0"), true);
   }
   assert.equal(await b.run('document.querySelector(".hero-tire span").textContent'), '2.30');
+  assert.equal(await b.run('document.querySelector(".hero-tire").ariaLabel'), '最低胎压 2.30 bar');
   await b.click('.hero-tire');
   assert.equal(await b.run('!!document.querySelector(".hero .tire-diagram") && !document.querySelector("dialog[open]")'), true);
   assert.equal(await b.run('document.querySelector(".hero-tire").ariaExpanded'), 'true');
@@ -244,7 +245,8 @@ try {
   })()`);
   await click('车辆控制', '.home-entries button');
   await match(/一键备车/);
-  assert.deepEqual(await b.run('[...document.querySelectorAll(".control-shortcuts small")].map(e => e.textContent)'), ['已上锁','已关闭','已关闭','已关闭']);
+  assert.equal(await b.run('document.querySelectorAll(".control-menu :is(.control-shortcuts,.hero-actions)").length'), 0);
+  assert.deepEqual(await b.run('[...document.querySelectorAll(".home .hero-actions .act-label")].map(e => e.textContent)'), ['解锁','后备箱','车窗','遮阳帘']);
   await b.click('.control-menu [aria-label="蓝牙钥匙"]');
   await match(/感应区设置/);
   assert.ok(await b.run("!!document.querySelector('.control-subpanel .bluetooth-key-card [aria-label=解闭锁方式]')"));

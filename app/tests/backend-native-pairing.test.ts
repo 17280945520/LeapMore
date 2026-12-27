@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('native pairing registers an installation only for full iOS and Android sessions and never enrolls a vehicle key', async t => {
+test('native pairing registers an installation only for full iOS, Android and Harmony sessions and never enrolls a vehicle key', async t => {
   // Capacitor captures method headers on import. Keep this bridge in its own test process.
   const calls: string[] = [];
   const publicKey = 'A'.repeat(122) + '==';
@@ -34,7 +34,7 @@ test('native pairing registers an installation only for full iOS and Android ses
       if (pairing) {
         assert.equal(body.label, 'LeapMore · ' + platform);
         assert.equal(body.purpose, history ? 'history' : undefined);
-        assert.equal(body.phone_key, ['ios', 'android'].includes(platform) && !registrationFails && !history ? publicKey : undefined);
+        assert.equal(body.phone_key, ['ios', 'android', 'openharmony'].includes(platform) && !registrationFails && !history ? publicKey : undefined);
         assert.equal(options.headers.Authorization, undefined);
       } else {
         assert.equal(options.url, server + '/api/v1/vehicles');
@@ -51,11 +51,11 @@ test('native pairing registers an installation only for full iOS and Android ses
   const { pairBackend } = await import('../src/data/ha/backend.ts');
   for ([platform, registrationFails, history] of [
     ['ios', false, false], ['openharmony', false, false], ['android', false, false],
-    ['android', true, false], ['android', false, true], ['ios', true, false], ['ios', false, true],
+    ['openharmony', true, false], ['openharmony', false, true], ['android', true, false], ['android', false, true], ['ios', true, false], ['ios', false, true],
   ] as const) {
     calls.length = 0;
     const result = await pairBackend('server', server, 'test-code', undefined, history ? 'history' : undefined);
     assert.deepEqual(result.vehicles, [history ? reader : vehicle]);
-    assert.deepEqual(calls, [...(['ios', 'android'].includes(platform) && !history ? ['registration'] : []), 'pair', 'vehicles']);
+    assert.deepEqual(calls, [...(['ios', 'android', 'openharmony'].includes(platform) && !history ? ['registration'] : []), 'pair', 'vehicles']);
   }
 });

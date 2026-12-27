@@ -376,7 +376,7 @@ export async function pairBackend(kind: BackendConnection['kind'], input: string
   const endpoint = { kind, url, ...(lan ? { lan: true as const } : {}),
     ...(studioToken && { studioToken, authHeader: studioAuth as typeof studioAuth }) };
   let phoneKey: string | undefined;
-  if (!purpose && ['android', 'ios'].includes(Capacitor.getPlatform()) && Capacitor.isPluginAvailable('DelegatedVehicleBluetooth')) {
+  if (!purpose && ['android', 'ios', 'openharmony'].includes(Capacitor.getPlatform()) && Capacitor.isPluginAvailable('DelegatedVehicleBluetooth')) {
     const registration = await phoneRegistration.registration().catch(() => undefined);
     if (registration && /^[A-Za-z0-9+/]{122}==$/.test(registration.publicKey)) phoneKey = registration.publicKey;
   }

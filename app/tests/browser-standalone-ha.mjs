@@ -243,7 +243,8 @@ async function run() {
     await showsSeedTrip(phone);
     await go('/records?tab=charges');
     await shows(phone, 'kWh');
-    await until(phone, '/交流|AC/.test(document.body.innerText)', 'charge');
+    await until(phone, `[...document.querySelectorAll('.trip-row .record-caption')].some(row =>
+      row.textContent.startsWith('慢充 · ') && !row.querySelector('.record-source'))`, 'slow charge with duration');
     for (const op of ['pair', 'state', 'control/submit', 'control/status', 'history/trips/list', 'history/charging/history'])
       assert.ok(operations.includes(op), op);
     assert.equal(operations.filter(x => x === 'control/submit').length, expectedSubmits);

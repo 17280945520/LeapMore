@@ -27,11 +27,12 @@ try {
     await delay(50);
   }
   if (!port) throw Error('Timed out waiting for Chromium');
-  site = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false } });
+  // Vite 6 treats port 0 as its default. Allow a free port while the dev server is running.
+  site = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', strictPort: false, hmr: false } });
   await site.listen();
   const env = { ...process.env, LEAPMORE_CDP_ORIGIN: 'http://127.0.0.1:' + port,
     LEAPMORE_DEMO_ORIGIN: 'http://127.0.0.1:' + site.httpServer.address().port + '/' };
-  for (const test of ['recording-scope', 'track-lifecycle', 'poster-map', 'harmony-login', 'chunks']) {
+  for (const test of ['recording-scope', 'track-lifecycle', 'poster-map', 'harmony-login', 'native-model', 'widget-map', 'chunks']) {
     const result = await promisify(execFile)(process.execPath, ['tests/browser-' + test + '.mjs'], { env, timeout: 60000 });
     process.stdout.write(result.stdout);
   }

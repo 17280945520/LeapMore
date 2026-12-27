@@ -207,7 +207,7 @@ export function Mine({ showBack = true }: { showBack?: boolean }) {
       {(m.mode !== 'backend' || Capacitor.getPlatform() === 'web') && <Row list icon="spark" title="实验功能" to="/mine/experiments" keepOrigin />}
       <Row list icon="layout" title={ios ? '桌面小组件' : '桌面卡片与快捷方式'} to="/widgets?from=mine" keepOrigin />
       {ios && <Row list icon="controlCenter" title="控制中心与快捷指令" to="/quick-controls" keepOrigin />}
-      {Capacitor.getPlatform() === 'android' && <Row list icon="gear" title="快捷方式" to="/quick-controls" keepOrigin />}
+      {['android', 'openharmony'].includes(Capacitor.getPlatform()) && <Row list icon="gear" title="快捷方式" to="/quick-controls" keepOrigin />}
       <Row list icon="map" title="地图服务" right={key ? '已配置' : '未配置'} to="/amap" keepOrigin />
       <Row list icon="cache" title="缓存管理" to="/mine/cache" keepOrigin />
     </Section>
@@ -364,7 +364,26 @@ export function BackgroundGuide() {
     <Hint>{harmonyPhoneRecordingIssue}</Hint>
     <ChildPageLink className="btn secondary" to={mode === 'backend' ? '/backend' : '/records-source'}>管理记录来源</ChildPageLink>
   </SettingsPage>;
+  if (Capacitor.getPlatform() === 'openharmony') return <HarmonyBackgroundGuide />;
   return Capacitor.getPlatform() === 'ios' ? <IOSBackgroundGuide /> : <BackgroundRecorderGuide />;
+}
+
+function HarmonyBackgroundGuide() {
+  const m = useModelContext();
+  const { active, busy, notice, lastPollAt, setActive } = m.background;
+  return <SettingsPage title="后台记录设置" back="/records-source">
+    <Section title="鸿蒙手机记录">
+      <Row icon="refresh" title="行程和充电采集" right={m.simulated ? '演示模式' : active ? '运行中' : '未运行'}
+        sub={lastPollAt ? '最近采样 ' + stamp(lastPollAt) : undefined} />
+      <p>开启后，手机按车辆状态同步车况，行驶时提高采样频率，停车或充电时降低频率。行程使用车辆上报的位置。</p>
+      <p>系统可能因省电、网络或任务时限而中断采样。重新打开应用后会导入已保存的数据。手动暂停后需点「继续记录」。</p>
+      {m.live && m.usesPhone && !m.expired && m.canSee('mileage') ?
+        <button className="btn secondary sm" disabled={busy} onClick={() => void setActive(!active)}>
+          {active ? '暂停后台记录' : '继续记录'}
+        </button> : <ChildPageLink className="btn secondary" to="/records-source">管理记录方式</ChildPageLink>}
+      {notice && <p className="tiny muted" role="status">{notice}</p>}
+    </Section>
+  </SettingsPage>;
 }
 
 function IOSBackgroundGuide() {

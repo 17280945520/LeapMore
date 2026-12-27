@@ -43,7 +43,7 @@
                             android:fontFamily="sans-serif-medium" />
                     </LinearLayout>
                     <TextView android:id="@+id/widget_energy_fuel" style="@style/LeapWidgetLabel" android:visibility="gone" />
-                    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    <LinearLayout android:id="@+id/widget_charge_row" android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:gravity="center_vertical" android:baselineAligned="false" android:layout_marginTop="2dp">
                         <ImageView android:id="@+id/widget_energy_plug" style="@style/LeapWidgetIcon"
                             android:layout_width="12dp" android:layout_height="12dp" android:layout_marginEnd="3dp" />
@@ -54,6 +54,8 @@
             <LinearLayout android:id="@+id/widget_details" android:layout_width="match_parent" android:layout_height="0dp"
                 android:layout_weight="1.8" android:layout_marginTop="4dp" android:gravity="center_vertical"
                 android:baselineAligned="false" android:visibility="gone">
+                <LinearLayout android:id="@+id/widget_metrics_left" android:orientation="vertical" android:layout_width="0dp"
+                    android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginEnd="8dp" android:visibility="gone" />
                 <LinearLayout android:id="@+id/widget_metrics" android:orientation="vertical" android:layout_width="0dp"
                     android:layout_weight="1" android:layout_height="wrap_content" android:visibility="gone" />
                 <FrameLayout android:id="@+id/widget_location" android:layout_width="0dp" android:layout_height="match_parent"
@@ -67,6 +69,10 @@
                     </LinearLayout>
                 </FrameLayout>
             </LinearLayout>
+            <LinearLayout android:id="@+id/widget_inline" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="2dp" android:baselineAligned="false" android:visibility="gone" />
+            <LinearLayout android:id="@+id/widget_inline_second" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="2dp" android:baselineAligned="false" android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>
     <LinearLayout android:id="@+id/widget_actions" android:orientation="horizontal" android:layout_width="match_parent"

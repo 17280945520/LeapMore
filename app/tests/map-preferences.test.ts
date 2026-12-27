@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveMapStyle, darkenMapPixels } from '../src/features/vehicle/mapStyle.ts';
 import { parkingPhotoPolicy } from '../src/features/vehicle/parkingPhotoPolicy.ts';
+
+test('map follow uses the resolved application appearance, manual styles win', () => {
+  for (const appearance of ['light', 'dark'] as const) {
+    assert.equal(resolveMapStyle('system', appearance), appearance === 'dark' ? 'dark' : 'vector');
+    for (const style of ['satellite', 'dark', 'vector'] as const) {
+      assert.equal(resolveMapStyle(style, appearance), style);
+    }
+  }
+});
+
+test('dark map palette distinguishes roads from parks and preserves alpha', () => {
+  const data = new Uint8ClampedArray([255, 255, 255, 255, 192, 232, 208, 112]);
+  darkenMapPixels(data);
+  assert.deepEqual(Array.from(data.slice(0, 4)), [23, 31, 46, 255]);
+  assert.notDeepEqual(data.slice(0, 3), data.slice(4, 7));
+  assert.equal(data[7], 112);
+});
 
 test('parking photos require the selected car, location and media, independent of upload state', () => {
   const backendAccess = { media: true, historyOnly: false, bluetoothStatus: false };

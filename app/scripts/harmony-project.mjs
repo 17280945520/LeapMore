@@ -1,5 +1,6 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
+import { installVehicleCipher } from './harmony-key.mjs';
 const entry = 'openharmony/entry/src/main';
 const { version, buildNumber } = JSON.parse(readFileSync('package.json', 'utf8'));
 const overlay = 'native/harmony';
@@ -10,6 +11,12 @@ for (const [file, folder] of [['LeapNative.ets', 'plugins'], ['CheckIn.ets', 'pl
   copyFileSync(overlay + '/' + file, ets + '/' + folder + '/' + file);
 }
 copyFileSync('dist/native/WidgetWorker.js', ets + '/widget/WidgetWorker.js');
+for (const file of ['Background.ets', 'LeapRecorder.ets', 'RecorderWorker.d.ts',
+  'VehicleBluetooth.ets','KeyIssuer.ets','KeyRadio.ets','KeyWorker.d.ts']) {
+  copyFileSync(overlay + '/' + file, ets + '/plugins/' + file);
+}
+copyFileSync('dist/native/RecorderWorker.js', ets + '/plugins/RecorderWorker.js');
+copyFileSync('dist/native/KeyWorker.js', ets + '/plugins/KeyWorker.js');
 function edit(file, edit) { writeFileSync(file, edit(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))); }
 
 edit(ets + '/pages/Index.ets', source => {
@@ -28,13 +35,20 @@ edit(ets + '/pages/Index.ets', source => {
     .replace('cordovaPlugs:this.cordovaPlugs', 'capacitorPlugins:this.capacitorPlugins');
 });
 edit(ets + '/pages/Index.ets', source => source.replace('new LeapVault()', 'new LeapVault(context)'));
-edit(ets + '/pages/Index.ets', source => source.includes('new LeapSettings(') ? source : source
+edit(ets + '/pages/Index.ets', source => source.includes("pluginName: 'LeapSettings'") ? source : source
   .replace('LeapAuth, LeapNet, LeapVault, LeapWidget', 'LeapAuth, LeapNet, LeapSettings, LeapVault, LeapWidget')
   .replace("{ pluginName: 'LeapNet', pluginObject: new LeapNet() },", "{ pluginName: 'LeapNet', pluginObject: new LeapNet() },\n      { pluginName: 'LeapSettings', pluginObject: new LeapSettings(context) },"));
 edit(ets + '/pages/Index.ets', source => source.includes("from '../plugins/CheckIn'") ? source : source
   .replace("import { MainPage", "import { CheckInSurface, LeapCheckIn } from '../plugins/CheckIn';\nimport { MainPage")
   .replace("{ pluginName: 'LeapNet', pluginObject: new LeapNet() },", "{ pluginName: 'LeapNet', pluginObject: new LeapNet() },\n      { pluginName: 'LeapCheckIn', pluginObject: new LeapCheckIn(context) },")
   .replace('    RelativeContainer() {', '    RelativeContainer() {\n      CheckInSurface()'));
+edit(ets + '/pages/Index.ets', source => source.includes('this.settings?.handleBack()') ? source : source
+  .replace('  aboutToAppear(): void {', '  private settings?: LeapSettings;\n  aboutToAppear(): void {')
+  .replace('    this.capacitorPlugins = [', '    const settings = new LeapSettings(context);\n    this.settings = settings;\n    this.capacitorPlugins = [')
+  .replace('pluginObject: new LeapSettings(context)', 'pluginObject: settings')
+  .replace('return this.mainPageOnBackPress.backPress();', 'return this.settings?.handleBack() ?? this.mainPageOnBackPress.backPress();')
+  .replace('    pageShowEvent();', '    this.settings?.pageFocus(true);\n    pageShowEvent();')
+  .replace('    pageHideEvent();', '    this.settings?.pageFocus(false);\n    pageHideEvent();'));
 // ArkUI snapshots require a component-local @Builder bound to the live UIContext.
 edit(ets + '/pages/Index.ets', source => source.includes('drawWidgetPreview(') ? source : source
   .replace('import { MainPage', "import { WidgetBody } from '../widget/WidgetBody';\nimport { WidgetValues } from '../widget/WidgetValues';\nimport { MainPage")
@@ -47,6 +61,19 @@ edit(ets + '/pages/Index.ets', source => source.includes('drawWidgetPreview(') ?
   .replace('new LeapWidget(context)', `new LeapWidget(context, (data: WidgetValues, width: number, height: number) =>
         this.getUIContext().getComponentSnapshot().createFromBuilder(
           () => this.drawWidgetPreview(data, width, height), 100, true, { waitUntilRenderFinished: true }))`));
+edit(ets + '/pages/Index.ets', source => source.includes('new LeapRecorder(') ? source : source
+  .replace('import { MainPage', "import { LeapRecorder } from '../plugins/LeapRecorder';\nimport { MainPage")
+  .replace("      { pluginName: 'LeapNet'", "      { pluginName: 'LeapRecorder', pluginObject: new LeapRecorder(context) },\n      { pluginName: 'LeapNet'"));
+edit(ets + '/pages/Index.ets', source => source.includes('new VehicleKeys(') ? source : source
+  .replace('import { MainPage', "import { VehicleKeys } from '../plugins/VehicleBluetooth';\nimport { MainPage")
+  .replace('    this.capacitorPlugins = [', `    const keys = new VehicleKeys(context);
+    this.capacitorPlugins = [
+      { pluginName: 'VehicleBluetooth', pluginObject: keys.direct },
+      { pluginName: 'DelegatedVehicleBluetooth', pluginObject: keys.paired },`));
+edit(ets + '/entryability/EntryAbility.ets', source => source.includes('keyVisibility(') ? source : source
+  .replace('const DOMAIN', "import { keyVisibility } from '../plugins/VehicleBluetooth';\n\nconst DOMAIN")
+  .replace('  onForeground(): void {', '$&\n    keyVisibility(true);')
+  .replace('  onBackground(): void {', '$&\n    keyVisibility(false);'));
 edit(ets + '/entryability/EntryAbility.ets', source => {
   if (source.includes('acceptWidgetAction')) return source;
   return source.replace("const DOMAIN", "import { acceptWidgetAction } from '../plugins/LeapNative';\n\nconst DOMAIN")
@@ -57,12 +84,38 @@ edit(ets + '/entryability/EntryAbility.ets', source => {
 
   private widget(want: Want): void {
     const action = want.parameters?.['leapWidgetAction'];
-    if (typeof action === 'string') acceptWidgetAction(action);
+    const slot = want.parameters?.['leapShortcut'];
+    acceptWidgetAction(typeof action === 'string' ? action : undefined, want.uri, typeof slot === 'string' ? slot : undefined);
   }
 
   onDestroy(): void`);
 });
-edit(entry + '/module.json5', source => source.replace(/("name"\s*:\s*"EntryAbility",)(?:\s*"orientation"\s*:\s*"[^"]*",)?/, '$1\n        "orientation": "portrait",'));
+// Update existing generated projects as well as fresh hionic templates.
+edit(ets + '/pages/Index.ets', source => source.includes('if (this.capacitorPlugins.length)') ? source :
+  source.replace('  aboutToAppear(): void {', '$&\n    if (this.capacitorPlugins.length) return;'));
+edit(ets + '/entryability/EntryAbility.ets', source => source.includes('disposeVehicleKeys') ? source : source
+  .replace("import { keyVisibility }", "import { disposeRecorder } from '../plugins/LeapRecorder';\nimport { keyVisibility, disposeVehicleKeys }")
+  .replace('  onDestroy(): void {', `  async onDestroy(): Promise<void> {
+    await Promise.all([disposeVehicleKeys().catch(() => {}), disposeRecorder().catch(() => {})]);`));
+edit(ets + '/entryability/EntryAbility.ets', source => source.replace("    if (typeof action === 'string') acceptWidgetAction(action);",
+  "    const slot = want.parameters?.['leapShortcut'];\n    acceptWidgetAction(typeof action === 'string' ? action : undefined, want.uri, typeof slot === 'string' ? slot : undefined);"));
+const quickSlots = Object.entries(JSON.parse(readFileSync('src/platform/quickSlots.json', 'utf8')));
+const shortcutName = id => 'leap_shortcut_' + id.replaceAll('-', '_');
+const shortcuts = quickSlots.map(([id]) => {
+  const icon = id.startsWith('prepare') ? 'car' : id === 'find' ? 'find' : id === 'lock-only' ? 'lock' : id.startsWith('window-') ? 'car' : 'fan';
+  return { shortcutId: 'leap-' + id, label: '$string:' + shortcutName(id), icon: '$media:widget_icon_' + icon,
+    visible: ['prepare', 'climate-on', 'lock-only', 'find'].includes(id),
+    wants: [{ bundleName: 'com.leapmore.app', moduleName: 'entry', abilityName: 'EntryAbility', parameters: { leapShortcut: id } }] };
+});
+writeFileSync(entry + '/resources/base/profile/leap_shortcuts.json', JSON.stringify({ shortcuts }, null, 2) + '\n');
+edit(entry + '/module.json5', source => {
+  const header = /("name"\s*:\s*"EntryAbility",)(?:\s*(?:"orientation"\s*:\s*"[^"]*"|"backgroundModes"\s*:\s*\[[^\]]*\]),)*/;
+  let result = source.replace(/\s*"metadata": \[\{ "name": "ohos\.ability\.shortcuts", "resource": "\$profile:leap_shortcuts" \}\],/, '').replace(header, '$1\n        "orientation": "portrait",\n        "backgroundModes": ["dataTransfer", "bluetoothInteraction"],');
+  if (!result.includes('ohos.ability.shortcuts')) result = result.replace('"orientation": "portrait",',
+    '$&\n        "metadata": [{ "name": "ohos.ability.shortcuts", "resource": "$profile:leap_shortcuts" }],');
+  if (!result.includes('"host": "pair"')) result = result.replace(/"skills"\s*:\s*\[/, '$&\n          { "actions": ["ohos.want.action.viewData"], "entities": ["entity.system.browsable"], "uris": [{ "scheme": "com.leapmore.app", "host": "pair" }] },');
+  return result;
+});
 edit(entry + '/module.json5', source => {
   if (source.includes('WidgetAbility')) return source;
   return source.replace('"extensionAbilities": [', `"extensionAbilities": [
@@ -92,19 +145,26 @@ edit(entry + '/module.json5', source => source.replace(
 edit(entry + '/resources/base/element/string.json', source => {
   const values = JSON.parse(source);
   values.string = values.string.filter(item => !['EntryAbility_location', 'bluetooth_diagnostics_reason'].includes(item.name));
-  values.string.push({ name: 'bluetooth_diagnostics_reason', value: '在车辆控制的蓝牙诊断中检查手机蓝牙是否可用。' });
+  values.string = values.string.filter(item => !item.name.startsWith('leap_shortcut_'));
+  for (const [id, value] of quickSlots) values.string.push({ name: shortcutName(id), value });
+  values.string.push({ name: 'bluetooth_diagnostics_reason', value: '连接已授权的车辆。开启自动解闭锁后，后台也会查找并连接本车。' });
   return JSON.stringify(values, null, 2) + '\n';
 });
 edit(entry + '/module.json5', source => source.includes('ohos.permission.GET_NETWORK_INFO') ? source :
   source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.GET_NETWORK_INFO" },'));
 edit(entry + '/module.json5', source => source.includes('ohos.permission.ACCESS_BIOMETRIC') ? source :
   source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.ACCESS_BIOMETRIC" },'));
-edit(entry + '/module.json5', source => source.includes('ohos.permission.ACCESS_BLUETOOTH') ? source :
-  source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.ACCESS_BLUETOOTH", "reason": "$string:bluetooth_diagnostics_reason", "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } },'));
+edit(entry + '/module.json5', source => source.includes('ohos.permission.ACCESS_BLUETOOTH') ?
+  source.replace(/("ohos\.permission\.ACCESS_BLUETOOTH"[^}]*"when"\s*:\s*)"inuse"/, '$1"always"') :
+  source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.ACCESS_BLUETOOTH", "reason": "$string:bluetooth_diagnostics_reason", "usedScene": { "abilities": ["EntryAbility"], "when": "always" } },'));
+edit(entry + '/module.json5', source => source.includes('ohos.permission.KEEP_BACKGROUND_RUNNING') ? source :
+  source.replace(/"requestPermissions"\s*:\s*\[/, '$&\n      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },'));
+
 
 // hionic's npm installer does not support this pnpm workspace layout. Use the
 // pinned plugin sources and the registration points from their plugin.xml files.
 const capacitor = 'openharmony/capacitor';
+installVehicleCipher(capacitor, entry);
 const plugins = [
   { name: 'filesystem', classpath: 'Filesystem', action: 'FilesystemAction' },
 ];

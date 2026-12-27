@@ -236,6 +236,16 @@ async function verify(name, host) {
     const sample = await run({ ...mockStudio, recorder: true, req: report, count: 2 });
     assert.equal(sample.result.mileageAllowed, true);
     assert.deepEqual(await run({ ...mockStudio, recorder: true, req: report, mockReply: json({}, 403) }), gateway);
+    const completion = { ...mockStudio, phoneBackend: true, req: { operation: 'bluetooth/complete', params: { vehicle_ref: target[1] } } };
+    for (const [code, reason, expected] of [
+      ['delivery_unknown', 'bluetooth_signature', 'bluetooth_signature'],
+      ['delivery_unknown', 'private-reason', 'delivery_unknown'],
+      ['delivery_unknown', undefined, 'delivery_unknown'],
+      ['conflict', 'bluetooth_signature', 'conflict'],
+    ]) {
+      const mockReply = json({ error: { code, reason } }, code === 'conflict' ? 409 : 502);
+      assert.deepEqual(await run({ ...completion, mockReply }), { error: { code: expected } });
+    }
   }
   if (name === 'android') {
     for (const operation of ['bluetooth/status', 'bluetooth/complete']) {

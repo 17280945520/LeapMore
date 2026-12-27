@@ -104,6 +104,16 @@ Thread.detachNewThread {
             }
             precondition(wait.wait(timeout: .now() + 12) == .success)
             output = result!
+        } else if input["phoneBackend"] as? Bool == true {
+            let request = input["request"] as! Object
+            precondition(request["operation"] as? String == "bluetooth/complete")
+            do {
+                let result = try BackendTransport.phone(.complete(request["params"] as! Object), scope: target[0],
+                                                        vehicle: target[1], vin: target[2])
+                output = DirectQuickRuntime.json(["result": result])
+            } catch {
+                output = DirectQuickRuntime.json(["error": ["code": error.localizedDescription]])
+            }
         } else if input["recorder"] as? Bool == true {
             do {
                 let device = (input["connection"] as! Object)["deviceId"] as! String

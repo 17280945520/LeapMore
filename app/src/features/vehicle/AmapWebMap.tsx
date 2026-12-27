@@ -20,8 +20,8 @@ function covers(image: ReturnType<typeof imagePlacement>, view: Viewport) {
   return image.left <= 0 && image.top <= 0 && image.left + image.width >= view.width && image.top + image.height >= view.height;
 }
 
-export function AmapWebMap({ apiKey, view, preview, dragging, fallback }: {
-  apiKey: string; view: Viewport; preview: boolean; dragging: boolean; fallback: () => ReactNode;
+export function AmapWebMap({ apiKey, view, preview, dragging, fallback, onFrame }: {
+  apiKey: string; view: Viewport; preview: boolean; dragging: boolean; fallback: () => ReactNode; onFrame?: (available: boolean) => void;
 }) {
   const [loaded, setLoaded] = useState<Viewport>();
   const [pending, setPending] = useState<Viewport>();
@@ -39,6 +39,10 @@ export function AmapWebMap({ apiKey, view, preview, dragging, fallback }: {
   const awaitingViewport = !visible || loaded?.zoom !== zoom;
   const canRequest = view.width > 0 && view.height > 0 && view.zoom - zoom <= .5 && w <= imageLimit && h <= imageLimit;
   const showFallback = !visible && (!canRequest || retryAt > 0 || (!preview && !!loaded));
+
+  // Only a validated image covering the current viewport counts. A rejected
+  // static request passes readiness to the fallback tile grid instead.
+  useEffect(() => { if (visible) onFrame?.(true); }, [visible, onFrame]);
 
   useEffect(() => {
     if (dragging || !canRequest || !awaitingViewport || pending || (preview && retryAt)) return;
@@ -62,8 +66,9 @@ export function AmapWebMap({ apiKey, view, preview, dragging, fallback }: {
     const { lat, lon } = requestCenter(image);
     const center = project(Number(lat), Number(lon), image.zoom);
     const box = imagePlacement({ ...image, x: center.x - image.width / 2, y: center.y - image.height / 2 }, view);
-    return { left: box.left * 100 / view.width + '%', top: box.top * 100 / view.height + '%',
-      width: box.width * 100 / view.width + '%', height: box.height * 100 / view.height + '%' };
+    if (preview) return box;
+    return { left: 0, top: 0, width: image.width, height: image.height, transformOrigin: '0 0',
+      transform: `translate3d(${box.left}px, ${box.top}px, 0) scale(${box.width / image.width})` };
   }
 
   return <>
@@ -75,7 +80,8 @@ export function AmapWebMap({ apiKey, view, preview, dragging, fallback }: {
         if (image !== pending) return;
         const { naturalWidth, naturalHeight } = event.currentTarget;
         if (naturalWidth !== image.width * 2 || naturalHeight !== image.height * 2) { retryLater(); return; }
-        setLoaded(image);
+        // A response from before a drag must not replace a better frame.
+        if (covers(imagePlacement(image, view), view)) setLoaded(image);
         setPending(undefined);
       }} onError={() => { if (image === pending) retryLater(); }} />)}
   </>;

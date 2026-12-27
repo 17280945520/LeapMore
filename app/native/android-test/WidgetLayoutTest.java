@@ -68,6 +68,28 @@ public class WidgetLayoutTest {
         if ("vehicle".equals(theme)) data.put("vehicleArt", "c10");
         if ("reev".equals(theme)) data.put("vehicleArt", "c10").put("fuel", "65%")
             .put("range", "1025 km").put("electricRange", "175 km").put("fuelRange", "850 km");
+        if (theme.startsWith("chips")) {
+            data.put("tireBars", new org.json.JSONArray("[\"2.31\",\"2.29\",\"2.30\",\"2.31\"]"));
+            boolean zoom = theme.equals("chips-zoom");
+            data.put("reportTime", "20:35").put("colorScheme", zoom ? "dark" : "light");
+            data.put("layouts", new JSONObject().put("large", new JSONObject()
+                .put("upperScale", zoom ? 1.15 : 1).put("upperRatio", zoom ? 70 : 79)
+                .put("buttonScale", zoom ? 1.25 : 1)));
+        }
+        if (theme.startsWith("fields")) {
+            boolean zoom = theme.endsWith("-zoom");
+            String keys = theme.equals("fields-none") ? "[]" : theme.equals("fields-pair") ?
+                "['doors','temperature']" : "['temperature','doors','tires','mileage','doors','unknown']";
+            JSONObject layout = new JSONObject().put("fields", new org.json.JSONArray(keys));
+            if (zoom) {
+                layout.put("upperScale", 1.15).put("buttonScale", 1.25).put("upperRatio", size == 2 ? 56 : size == 4 ? 50 : 70);
+                data.put("odometer", "123,456 km").put("soc", "100%").put("range", "1025 km").put("inside", "-12.5℃");
+            }
+            data.put("tireBars", new org.json.JSONArray("['2.31','—','2.29','2.30']"));
+            if (theme.equals("fields-private")) data.put("odometer", "").put("tireAlert", true);
+            data.put("layouts", new JSONObject().put(size == 2 ? "small" : size == 4 ? "medium" : "large", layout));
+            data.put("reportTime", "20:35").put("colorScheme", zoom ? "dark" : "light");
+        }
         RemoteViews remote = new LeapWidget.Card(context, data, true).render(size, false, width, height);
         View view = remote.apply(context, new FrameLayout(context));
         view.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
@@ -105,7 +127,9 @@ public class WidgetLayoutTest {
                 TextView range = view.findViewById(R.id.widget_range);
                 assertEquals("195 km", range.getText().toString());
                 assertEquals(0, range.getLayout().getEllipsisCount(0));
-                assertTrue(range.getHeight() >= range.getLayout().getHeight());
+                assertTrue("range clipped in " + theme + " " + spec[1] + "x" + spec[2]
+                    + " (available " + range.getHeight() + "px, needs " + range.getLayout().getHeight() + "px)",
+                    range.getHeight() >= range.getLayout().getHeight());
                 assertEquals(spec[0] == 6, view.findViewById(R.id.widget_map).getVisibility() == View.VISIBLE);
                 if (spec[0] == 6) {
                     Rect map = bounds(view, R.id.widget_map);
@@ -140,10 +164,105 @@ public class WidgetLayoutTest {
     }
 
     @Test
-    public void onlyLargeCardsShowMetrics() throws Exception {
+    public void customLayoutIsNotANewReport() {
+        String old = "{\"upperScale\":1,\"soc\":\"42%\"}";
+        String resized = "{\"soc\":\"42%\",\"layouts\":{\"large\":{\"buttonScale\":1.25}}}";
+        assertTrue(LeapWidgetPlugin.onlyLayoutChanged(old, resized));
+        assertTrue(LeapWidgetPlugin.onlyLayoutChanged(resized, resized.replace("1.25", "1.1")));
+        assertFalse(LeapWidgetPlugin.onlyLayoutChanged(resized, resized.replace("42%", "41%")));
+    }
+
+    @Test
+    public void largeChipsFitAboveTheScaledActions() throws Exception {
+        for (int[] spec : new int[][] {{192,230}, {230,230}, {267,304}, {322,330}, {368,360}}) {
+            for (String theme : new String[] {"chips", "chips-zoom"}) {
+                View view = render(6, spec[0], spec[1], theme, true);
+                Rect details = bounds(view, R.id.widget_details);
+                ViewGroup metrics = view.findViewById(R.id.widget_metrics);
+                assertEquals(4, metrics.getChildCount());
+                assertTrue(theme + " " + spec[0] + " chips fit", details.contains(bounds(view, R.id.widget_metrics)));
+                assertTrue(details.bottom <= bounds(view, R.id.widget_actions).top);
+                assertTrue(bounds(view, R.id.widget_metrics).right < bounds(view, R.id.widget_map_pin).left);
+                for (int i = 0; i < metrics.getChildCount(); i++) {
+                    View chip = metrics.getChildAt(i);
+                    assertNotNull(chip.getBackground());
+                    int[] ids = i == 0 ? new int[] {R.id.widget_front_left, R.id.widget_rear_right, R.id.widget_label}
+                        : new int[] {R.id.widget_label, R.id.widget_detail};
+                    for (int id : ids) {
+                        TextView value = chip.findViewById(id);
+                        String note = theme + " " + spec[0] + " " + value.getText();
+                        assertEquals(note, 0, value.getLayout().getEllipsisCount(0));
+                        assertTrue(note, value.getHeight() >= value.getLayout().getHeight());
+                    }
+                }
+            }
+        }
+        View normal = render(6, 322, 330, "chips", true);
+        View zoom = render(6, 322, 330, "chips-zoom", true);
+        assertEquals(dp(99), bounds(zoom, R.id.widget_actions).height(), 1);
+        assertTrue(bounds(zoom, R.id.widget_icon).height() > bounds(normal, R.id.widget_icon).height());
+        View privateCard = render(6, 322, 331, "chips", false);
+        assertTrue(bounds(privateCard, R.id.widget_pressures).right < bounds(privateCard, R.id.widget_metrics).left);
+        assertEquals(View.GONE, privateCard.findViewById(R.id.widget_map).getVisibility());
+    }
+
+    @Test
+    public void legacySnapshotsDefaultToLargeReadingsOnly() throws Exception {
         assertEquals(View.VISIBLE, render(6, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
         assertEquals(View.GONE, render(4, 368, 254, "light", true).findViewById(R.id.widget_metrics).getVisibility());
         assertEquals(View.GONE, render(4, 368, 156, "light", true).findViewById(R.id.widget_metrics).getVisibility());
+    }
+
+    @Test
+    public void orderedReadingsFitCompactCardsAndKeepControls() throws Exception {
+        for (int[] spec : new int[][] {{2,116,118}, {2,156,156}, {2,172,172}, {4,192,105}, {4,267,158}, {4,323,158}}) {
+            for (String theme : new String[] {"fields", "fields-zoom", "fields-pair"}) {
+                View root = render(spec[0], spec[1], spec[2], theme, false);
+                String note = theme + " " + spec[1] + "x" + spec[2];
+                ViewGroup first = root.findViewById(R.id.widget_inline);
+                ViewGroup second = root.findViewById(R.id.widget_inline_second);
+                boolean pair = theme.equals("fields-pair");
+                assertEquals(note, pair || spec[0] == 2 ? 2 : 4, first.getChildCount());
+                assertEquals(note, !pair && spec[0] == 2 ? 2 : 0, second.getChildCount());
+                assertTrue(note, first.getChildAt(0).getContentDescription().toString().startsWith(pair ? "车门" : "车温"));
+                if (!pair) assertEquals("最低胎压 2.29 bar",
+                    (spec[0] == 2 ? second.getChildAt(0) : first.getChildAt(2)).getContentDescription());
+                for (ViewGroup row : new ViewGroup[] { first, second }) {
+                    if (row.getChildCount() == 0) continue;
+                    Rect box = bounds(root, row.getId());
+                    assertTrue(note + " above buttons", box.bottom <= bounds(root, R.id.widget_actions).top);
+                    assertTrue(note + " below range", box.top >= bounds(root, R.id.widget_range).bottom);
+                    for (int i = 0; i < row.getChildCount(); i++) {
+                        TextView cell = (TextView) row.getChildAt(i);
+                        assertNotNull(cell.getBackground());
+                        assertEquals(note + " " + cell.getText(), 0, cell.getLayout().getEllipsisCount(0));
+                        assertTrue(note + " " + cell.getText(), cell.getHeight() >= cell.getLayout().getHeight());
+                    }
+                }
+                TextView range = root.findViewById(R.id.widget_range);
+                assertTrue(note + " range", range.getHeight() >= range.getLayout().getHeight());
+                assertTrue(note + " actions", bounds(root, R.id.widget_actions).height() >= dp(48) - 1);
+            }
+        }
+    }
+
+    @Test
+    public void fieldsKeepOrderRespectPermissionsAndCanAllBeHidden() throws Exception {
+        View card = render(6, 323, 304, "fields", true);
+        ViewGroup details = card.findViewById(R.id.widget_metrics);
+        assertEquals(4, details.getChildCount());
+        assertEquals("车温", ((TextView) details.getChildAt(0).findViewById(R.id.widget_label)).getText());
+        assertEquals(R.id.widget_pressures, details.getChildAt(2).getId());
+        View empty = render(6, 323, 304, "fields-none", true);
+        assertEquals(0, ((ViewGroup) empty.findViewById(R.id.widget_metrics)).getChildCount());
+        assertTrue(bounds(empty, R.id.widget_location).contains(bounds(empty, R.id.widget_map_pin)));
+        View restricted = render(4, 267, 158, "fields-private", false);
+        ViewGroup compact = restricted.findViewById(R.id.widget_inline);
+        assertEquals(3, compact.getChildCount());
+        assertEquals("胎压 异常", compact.getChildAt(2).getContentDescription().toString().trim());
+        View noMap = render(6, 323, 304, "fields-private", false);
+        assertEquals(1, ((ViewGroup) noMap.findViewById(R.id.widget_metrics)).getChildCount());
+        assertTrue(bounds(noMap, R.id.widget_metrics_left).right <= bounds(noMap, R.id.widget_metrics).left);
     }
 
     @Test

@@ -1,10 +1,22 @@
 import Foundation
 
+struct WidgetTuning: Decodable {
+    let upperScale: Double
+    let upperRatio: Double
+    let buttonScale: Double
+    var fields: [String]? = nil
+}
+
+enum WidgetField: String, CaseIterable {
+    case tires, doors, temperature, mileage
+}
+
 struct WidgetSnapshot: Decodable {
     var vehicleName: String? = nil
     var cacheIdentity: String? = nil
     var vehicleArt: String? = nil
     var upperScale: Double? = nil
+    var layouts: [String: WidgetTuning]? = nil
     var reportTime: String? = nil
     var tireBars: [String]? = nil
     var tireAlert: Bool? = nil
@@ -37,6 +49,17 @@ struct WidgetSnapshot: Decodable {
     var directTarget: String? = nil
     var directActions: [String: String]? = nil
     var directFeedback: String? = nil
+
+    func visibleFields(size: String) -> [WidgetField] {
+        let selected = layouts?[size]?.fields?.compactMap(WidgetField.init(rawValue:))
+            ?? (size == "large" ? WidgetField.allCases : [])
+        var seen: Set<WidgetField> = []
+        return selected.filter { field in
+            if field == .mileage && odometer?.isEmpty != false { return false }
+            if field == .tires && tireBars?.count != 4 { return false }
+            return seen.insert(field).inserted
+        }
+    }
 }
 
 enum WidgetReadIssue: String {
@@ -177,6 +200,7 @@ struct WidgetSummaryStore {
             // command state, while the primary snapshot owns presentation.
             var shown = updated.value
             shown.upperScale = original.value.upperScale
+            shown.layouts = original.value.layouts
             return WidgetReading(value: shown, at: updated.at, data: updated.data, issue: nil, cache: original.cache)
         } catch { return .missing(.unreadable) }
     }
@@ -186,8 +210,10 @@ struct WidgetSummaryStore {
     private func sameReport(_ previous: Data, _ incoming: Data) -> Bool {
         guard var old = try? JSONSerialization.jsonObject(with: previous) as? [String: Any],
               var new = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any] else { return false }
-        old.removeValue(forKey: "upperScale")
-        new.removeValue(forKey: "upperScale")
+        for key in ["upperScale", "layouts"] {
+            old.removeValue(forKey: key)
+            new.removeValue(forKey: key)
+        }
         return (old as NSDictionary).isEqual(to: new)
     }
 

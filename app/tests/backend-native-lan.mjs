@@ -100,15 +100,20 @@ function install({ platform, url, recovery, checkKey, standalone }) {
       if (plugin === 'LeapSettings' && method === 'saveText')
         return save(options.name, new Blob([options.text], {type:'text/plain;charset=utf-8'}));
       if (plugin === 'LeapNet' || plugin === 'CapacitorHttp') {
-        // Supply offline answers to the two public release checks. No credentials,
+        // Supply offline answers to the website feed and its two mirrors. No credentials,
         // request body, extra headers or other external destinations are allowed.
         if (options.method === 'GET') {
           require((harmony ? options.noRedirect : options.disableRedirects) === true &&
             !options.body && !options.data && Object.keys(options.headers).join() === 'Accept' &&
             options.headers.Accept === 'application/json' &&
-            ['https://api.github.com/repos/MiRaToo/LeapMore/releases?per_page=30',
+            ['https://leapmore.mirato66.cloud/downloads/latest.json',
+             'https://leapmore.mirato66.cloud/downloads/backend/latest.json',
+             'https://api.github.com/repos/MiRaToo/LeapMore/releases?per_page=30',
              'https://api.gitcode.com/api/v5/repos/MiraRato/LeapMore/releases?direction=desc&per_page=30'].includes(options.url));
-          releases.add(options.url);
+          // Both HA and standalone may check the separate backend feed while
+          // connection details are visible. Count only the three app feeds.
+          if (!options.url.endsWith('/downloads/backend/latest.json')) releases.add(options.url);
+          if (options.url.endsWith('/latest.json')) return {status:404, data:harmony ? '{}' : {}};
           return {status:200, data:harmony ? '[]' : []};
         }
         if (standalone) {
@@ -169,6 +174,6 @@ export async function verifyNativeLAN(phone, platform) {
   const state = await phone.run('window.testLANBridge()');
   assert.ok(state.messages > 0);
   assert.deepEqual(state, {paired:true, direct:false, admin:false, saves:1, files:0, rejected:0,
-    messages:await phone.run('window.lanCount'), releases:2});
+    messages:await phone.run('window.lanCount'), releases:3});
   console.log('PASS', platform, 'mock bridge, device-only vault, encrypted transport, saved archive and no temporary files');
 }

@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { marketFamily, vehiclePicture } from '../../data/vehiclePicture';
 import type { PictureSource } from '../../data/vehiclePicture';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +20,7 @@ import { cloud3DQueryKey, dropCloud3D } from '../../data/cloud/modelCache';
 import { startModelTrace } from '../../data/modelDiagnostics';
 import { asset, hasLocalCarAssets } from '../../ui/components';
 import { Icon } from '../../ui/Icon';
+import { saveModelPreview } from '../../ui/modelPreview';
 import { useModelContext, useNavigationModel } from '../context';
 import type { MarketSelection } from './MarketPicker';
 import { canUseBackendPreview, fallbackSource, mayReadPicture, viewerEvent, viewerWait, type ViewerPhase } from './modelFallback';
@@ -150,9 +152,11 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const modelName = m.vehicle?.model ?? '零跑';
   const queryKey = cloud3DQueryKey(m.cloudKey);
   const mediaDenied = m.mode === 'backend' && m.vehicle?.backendAccess?.media === false;
-  const backendPreview = m.mode === 'backend' && !!m.cloudKey && !m.expired && !diagnostic &&
-    canUseBackendPreview(m.vehicle, m.vehicleId);
-  const reviewC10 = backendPreview && isReviewC10(__LEAPMORE_C10_REVIEW__, m.backendInfo, m.vehicle);
+  const allowPreview = !!m.cloudKey && !m.expired && !diagnostic && (
+    m.mode === 'backend' ? canUseBackendPreview(m.vehicle, m.vehicleId) :
+    m.mode === 'cloud' && Capacitor.getPlatform() === 'openharmony' &&
+      m.vehicle?.id === m.vehicleId && !!m.vehicle?.vin);
+  const reviewC10 = m.mode === 'backend' && allowPreview && isReviewC10(__LEAPMORE_C10_REVIEW__, m.backendInfo, m.vehicle);
   const controls = useVehicleControls();
   const { speedKmh, driving } = m.current;
   const current = !diagnostic && !m.expired && m.scenario === 'normal' && !mediaDenied &&
@@ -206,7 +210,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
   const failureKey = JSON.stringify([pictureKey, requestedSource]);
   const [failure, setFailure] = useState<{ key: string; urls: string[] }>({ key: '', urls: [] });
   const failed = failure.key === failureKey ? failure.urls : [];
-  const fallback = backendPreview && read3D && !retryingModel && !cloud.isFetching && !autoPicture && !noModel
+  const fallback = allowPreview && read3D && !retryingModel && !cloud.isFetching && !autoPicture && !noModel
     ? fallbackSource(cloud.error, phase, preferredSource, market?.image, failed) : undefined;
   const source = fallback ?? requestedSource;
   const readOfficial = !reviewC10 && !usesPhoto && !files.pending && !mediaDenied && visible && (mode === '2d' || autoPicture || !!fallback) && source === 'auto' && !!m.client && !!m.vehicle?.vin && !m.expired;
@@ -273,7 +277,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
       void qc.invalidateQueries({ queryKey: manifestKey, exact: true, refetchType: 'none' });
       void qc.invalidateQueries({ queryKey: photoKey, exact: true, refetchType: 'none' });
     }
-    modelRetry.mutate({ key: queryKey, vehicleId: cacheId, discardCache: !!cloud.data && !(backendPreview && phase === 'timeout') });
+    modelRetry.mutate({ key: queryKey, vehicleId: cacheId, discardCache: !!cloud.data && !(allowPreview && phase === 'timeout') });
   };
   const failPicture = (url: string) => setFailure(previous => ({ key: failureKey,
     urls: [...new Set([...(previous.key === failureKey ? previous.urls : []), url])] }));
@@ -286,7 +290,7 @@ export function useVehicleVisual(paused = false, visible = true, diagnostic = fa
     source: usesPhoto ? 'imported' as const : source, setSource, manifestKey, files, setPaint,
     setMarket: (next: MarketSelection) => setMarketByVehicle(previous => ({ ...previous, [pictureKey]: next })),
     paint, colors, picture, failPicture, retryPicture, pictureNote, canRetryPicture: !fetchingPhoto && (readOfficial || source === 'market' && !!market?.image), cloud, visible, autoPicture, fetchingPhoto,
-    cacheId, mediaDenied, noModel, retryingModel, backendPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
+    cacheId, mediaDenied, noModel, retryingModel, allowPreview, phase, setPhase, fallback, canRetryModel: read3D && !diagnostic,
     retryModel,
     modelRetryFailed: matchingRetry && modelRetry.isError,
     reviewC10, pose, motionLevel, plate, setPlate,
@@ -402,7 +406,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
   const frame = useRef<HTMLIFrameElement>(null);
   const tireRequest = useRef(0);
   const wait = useRef<ReturnType<typeof viewerWait>>();
-  const { scene: background, paintOverride, quality, wrap, cloud, visible, phase, setPhase, backendPreview } = visual;
+  const { scene: background, paintOverride, quality, wrap, cloud, visible, phase, setPhase, allowPreview } = visual;
   const viewer = visual.retryingModel ? '' : visual.viewer;
   const cloudAsset = cloud.data;
   const trace = cloudAsset?.trace;
@@ -468,7 +472,11 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       if (event.source !== frame.current?.contentWindow || event.origin !== (isolated ? 'null' : location.origin)) return;
       const data = event.data;
       if (!data || typeof data !== 'object') return;
-      const { step, phase } = viewerEvent(data, backendPreview);
+      if (data.t === 'model-preview' && frame.current && data.frame instanceof ImageBitmap) {
+        saveModelPreview(frame.current, data.frame);
+        return;
+      }
+      const { step, phase } = viewerEvent(data, allowPreview);
       if (trace && step && !recorded.has(step)) {
         recorded.add(step);
         trace(step, typeof data.ms === 'number' && data.ms >= 0 && data.ms < 3_600_000 ? { elapsedMs: Math.round(data.ms) } : undefined);
@@ -479,9 +487,18 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     }
     window.addEventListener('message', message);
     return () => window.removeEventListener('message', message);
-  }, [viewer, isolated, sendPresentation, trace, setPhase, backendPreview]);
+  }, [viewer, isolated, sendPresentation, trace, setPhase, allowPreview]);
   useEffect(() => {
-    if (!backendPreview || !viewer || phase !== 'loading') return;
+    const node = frame.current;
+    if (Capacitor.getPlatform() !== 'ios' || !visible || !node || status !== 'full') return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const request = () => node.contentWindow?.postMessage({ t: 'model-preview', enabled: !reduced.matches }, isolated ? '*' : location.origin);
+    request();
+    reduced.addEventListener('change', request);
+    return () => reduced.removeEventListener('change', request);
+  }, [viewer, isolated, visible, status, surface, appearance, tireView, visual.pose]);
+  useEffect(() => {
+    if (!allowPreview || !viewer || phase !== 'loading') return;
     const pending = viewerWait(() => { trace?.('timeout'); setPhase('timeout'); });
     wait.current = pending;
     const update = () => latestVisibility.current && !document.hidden ? pending.resume() : pending.pause();
@@ -492,9 +509,9 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
       pending.pause();
       wait.current = undefined;
     };
-  }, [viewer, phase, trace, backendPreview, setPhase]);
+  }, [viewer, phase, trace, allowPreview, setPhase]);
   useEffect(() => {
-    if (backendPreview) {
+    if (allowPreview) {
       if (visible && !document.hidden) wait.current?.resume();
       else wait.current?.pause();
       return;
@@ -502,7 +519,7 @@ export function VehicleModel({ visual, home = false, editingWrap = false, onStat
     if (!viewer || !visible || phase !== 'loading') return;
     const timeout = setTimeout(() => { trace?.('timeout'); setPhase('unavailable'); }, 40_000);
     return () => clearTimeout(timeout);
-  }, [viewer, visible, phase, trace, backendPreview, setPhase]);
+  }, [viewer, visible, phase, trace, allowPreview, setPhase]);
   useEffect(() => {
     if (viewer) sendPresentation();
   }, [viewer, appearance, visible, surface, sendPresentation]);

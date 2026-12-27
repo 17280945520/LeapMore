@@ -324,6 +324,9 @@ enum BackendTransport {
 
     private static func checkError(_ response: Object?) throws {
         if let error = response?["error"] as? Object, let code = error["code"] as? String {
+            if code == "delivery_unknown", error["reason"] as? String == "bluetooth_signature" {
+                throw Failure("bluetooth_signature")
+            }
             throw Failure(errors.contains(code) ? code : "unavailable")
         }
     }

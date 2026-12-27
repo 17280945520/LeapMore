@@ -10,8 +10,8 @@ export struct WidgetBody {
   initialHeight: number = 0;
   dispatch: (key: string, direct: string) => void = () => {};
 
-  private measuredWidth: number = 0;
-  private measuredHeight: number = 0;
+  @State private measuredWidth: number = 0;
+  @State private measuredHeight: number = 0;
   @State private metrics: WidgetLayout = new WidgetLayout(2, 156, 156, 1);
 
   aboutToAppear(): void {
@@ -21,19 +21,42 @@ export struct WidgetBody {
   }
 
   private get upperScale(): number {
-    return Number.isFinite(this.data.upperScale) ? Math.min(1.15, Math.max(0.85, this.data.upperScale)) : 1;
+    const limit = this.inlineRows > 0 && this.cardHeight - this.barHeight < 80 ? 1 : 1.15;
+    return Number.isFinite(this.data.upperScale) ? Math.min(limit, Math.max(0.85, this.data.upperScale)) : 1;
   }
 
   // Lay out within the usable upper rectangle first. The button bar and its
   // hit targets stay outside this transform, even at a larger scale.
   private get upperSize(): string { return (100 / this.upperScale) + '%'; }
+  private get cardWidth(): number { return this.measuredWidth || (this.small ? 156 : 328); }
+  private get cardHeight(): number { return this.measuredHeight || (this.large ? 328 : 156); }
+  private get barHeight(): number {
+    const ratio = this.data.upperRatio || this.metrics.defaultRatio;
+    return Math.max(48, Math.min(this.cardHeight - this.metrics.minOverview, Math.round(this.cardHeight * (100 - ratio) / 100)));
+  }
+
+  private get buttonScale(): number {
+    const cell = (this.cardWidth - this.metrics.side * 2) / (this.small ? 2 : 4);
+    const horizontal = (cell - (this.small ? 8 : 4)) / (this.metrics.badge + (this.small ? 2 * this.metrics.label : 0));
+    const vertical = (this.barHeight - 3) / (this.metrics.badge + (this.small ? 0 : 1.4 * this.metrics.label));
+    return Math.min(horizontal, vertical, Math.min(1.25, Math.max(0.75, this.data.buttonScale)));
+  }
+
+  private get badge(): number { return this.metrics.badge * this.buttonScale; }
+  private get buttonLabel(): number { return Math.max(9, this.metrics.label * this.buttonScale); }
+  private get bottom(): number { return this.metrics.tight ? 1 : this.compact ? 3 : 5; }
+  private get bodyWidth(): number { return (this.cardWidth - 2 * this.metrics.contentSide) / this.upperScale; }
+  private get bodyHeight(): number { return (this.cardHeight - this.barHeight - this.metrics.top - this.bottom) / this.upperScale; }
+  private get detailRoom(): number { return this.bodyHeight - this.summaryHeight - (this.compact ? 18 : 22); }
+  private get chipGap(): number { return this.detailRoom >= 130 ? 4 : 2; }
+  private get chipHeight(): number { return Math.max(14, Math.min(30, (this.detailRoom - 3 * this.chipGap) / 5.5)); }
+  private get chipInset(): number { return this.bodyWidth < 230 ? 5 : 9; }
+  private get chipLabel(): number { return Math.min(this.detailLabel, Math.max(8, this.detailValue * 0.84)); }
 
   // The first frame uses typical card dimensions. The root's onSizeChange
   // supplies the actual form size in vp, independent of launcher position.
   private selectLayout(): WidgetLayout {
-    const width = this.measuredWidth || (this.small ? 156 : 328);
-    const height = this.measuredHeight || (this.large ? 328 : 156);
-    return new WidgetLayout(this.data.dimension, width, height, this.data.fontScale);
+    return new WidgetLayout(this.data.dimension, this.cardWidth, this.cardHeight, this.data.fontScale);
   }
 
   private refreshLayout(): void {
@@ -57,17 +80,30 @@ export struct WidgetBody {
   private get showTime(): boolean {
     return !this.small && !this.metrics.tight && !(this.compact && this.data.sentry) && !!this.data.reportTime && !this.data.directFeedback;
   }
+  private get liveMap(): boolean { return this.large && this.data.canLocate && !this.data.simulated && !!this.data.mapImage; }
   private get demoMap(): boolean { return this.large && this.data.canLocate && this.data.simulated; }
-  private get hasPressure(): boolean { return this.data.tireAlert || this.data.tireBars.length > 0; }
+  private get inlineRows(): number {
+    return this.large || !this.data.fields.length ? 0 : this.small && this.data.fields.length > 2 ? 2 : 1;
+  }
+  private get inlineHeight(): number {
+    return Math.max(12, Math.min(this.small ? 20 : 24, (this.bodyHeight - 35) / Math.max(1, this.inlineRows) - 2));
+  }
+  private get condensed(): boolean {
+    return this.inlineRows > 0 && this.bodyHeight - (this.compact ? 14 : 16) - this.inlineRows * (this.inlineHeight + 2) < 35;
+  }
+  private get columnSplit(): number {
+    const fields = this.data.fields;
+    return fields[0] === 'tires' ? 1 : fields[fields.length - 1] === 'tires' ? fields.length - 1 : Math.ceil(fields.length / 2);
+  }
   private get compact(): boolean { return this.metrics.tier === 0; }
   private get splitRange(): boolean { return !this.small && !!this.data.electricRange && !!this.data.fuelRange; }
   private get detailLabel(): number { return this.compact ? 10 : this.metrics.tier === 2 ? 12 : 11; }
-  private get detailValue(): number { return this.compact ? 12 : this.metrics.tier === 2 ? 16 : 14; }
+  private get detailValue(): number { return Math.max(9, Math.min(this.compact ? 12 : 14, this.chipHeight * 0.69, this.bodyWidth / 18)); }
   private get socSize(): number {
     return this.small ? (this.compact ? 12 : 14) : (this.compact ? 14 : 16);
   }
   private get rangeSize(): number { return this.metrics.range; }
-  private get summaryHeight(): number { return this.compact ? 56 : this.metrics.tier === 2 ? 82 : 70; }
+  private get summaryHeight(): number { return Math.max(40, Math.min(this.compact ? 52 : 66, this.bodyHeight * 0.28)); }
   private get actionGap(): number { return this.small ? 3 : this.metrics.tight ? 1 : 2; }
   private get titleSize(): number { return this.small ? (this.compact ? 11 : 12) : this.compact ? 12 : this.large ? 15 : 13; }
   private get dark(): boolean { return this.data.colorScheme === 'dark'; }
@@ -92,14 +128,14 @@ export struct WidgetBody {
     Flex({ direction: this.small ? FlexDirection.Row : FlexDirection.Column,
       justifyContent: FlexAlign.Center, alignItems: ItemAlign.Center }) {
       Row() {
-        this.icon(image, active ? this.accent : this.ink, this.metrics.icon)
-      }.width(this.metrics.badge).height(this.metrics.badge).borderRadius(this.metrics.badge / 2).flexShrink(0)
+        this.icon(image, active ? this.accent : this.ink, this.metrics.icon * this.buttonScale)
+      }.width(this.badge).height(this.badge).borderRadius(this.badge / 2).flexShrink(0)
         .margin({ right: this.small ? this.actionGap : 0, bottom: this.small ? 0 : this.actionGap })
         .backgroundColor(active ? this.selected : this.tile).justifyContent(FlexAlign.Center)
-      Text(label).fontSize(this.metrics.label).minFontSize(8).maxFontSize(this.metrics.label)
-        .constraintSize({ maxHeight: this.small ? this.metrics.badge : this.metrics.actionHeight - this.metrics.badge - this.actionGap })
+      Text(label).fontSize(this.buttonLabel).minFontSize(8).maxFontSize(this.buttonLabel)
+        .constraintSize({ maxHeight: this.small ? this.badge : this.barHeight - this.badge - this.actionGap })
         .fontWeight(FontWeight.Medium).fontColor(active ? this.accent : this.ink).maxLines(1)
-    }.layoutWeight(1).height(this.metrics.actionHeight).opacity(enabled ? 1 : 0.52)
+    }.layoutWeight(1).height(this.barHeight).opacity(enabled ? 1 : 0.52)
       .accessibilityGroup(true).accessibilityText(label)
       .onClick(() => {
         if (enabled) this.dispatch(key, direct);
@@ -166,11 +202,11 @@ export struct WidgetBody {
   @Builder overview() {
     Row({ space: this.small ? 2 : 6 }) {
       Column() {
-        if (this.splitRange) {
+        if (!this.condensed && this.splitRange) {
           Text('电 ' + this.data.electricRange.replace(' km', '') + ' · 油 ' + this.data.fuelRange)
             .fontSize(this.detailLabel).minFontSize(8).maxFontSize(this.detailLabel).maxLines(1).fontColor(this.muted)
             .accessibilityText('纯电续航 ' + this.data.electricRange + '，燃油续航 ' + this.data.fuelRange)
-        } else {
+        } else if (!this.condensed) {
           Text(this.data.rangeLabel === '续航' ? '剩余续航' : this.data.rangeLabel)
             .fontSize(this.detailLabel).minFontSize(8).maxFontSize(this.detailLabel).maxLines(1).fontColor(this.muted)
         }
@@ -182,7 +218,8 @@ export struct WidgetBody {
       if (!this.small && !this.compact && this.hasArt) { this.vehicleImage('29%') }
       Column({ space: this.metrics.tight || (this.large && !!this.data.fuel) ? 1 : 4 }) {
         Row({ space: 2 }) {
-          this.icon($r('app.media.widget_icon_battery'), this.data.soc === '—' ? this.muted : this.electricInk, this.small ? 15 : 21)
+          this.icon(this.condensed && this.data.chargeStatus === 'charging' ? $r('app.media.widget_icon_plug') :
+            $r('app.media.widget_icon_battery'), this.data.soc === '—' ? this.muted : this.electricInk, this.small || this.condensed ? 15 : 21)
           this.socText()
         }.width('100%').justifyContent(FlexAlign.End)
         if (this.large && this.data.fuel) {
@@ -192,33 +229,39 @@ export struct WidgetBody {
               .accessibilityText('油量 ' + this.data.fuel)
           }.width('100%').justifyContent(FlexAlign.End)
         }
-        Row({ space: 2 }) {
-          this.icon($r('app.media.widget_icon_plug'), this.chargeInk, this.small ? 11 : 14)
-          this.charge()
-        }.width('100%').justifyContent(FlexAlign.End)
+        if (!this.condensed) {
+          Row({ space: 2 }) {
+            this.icon($r('app.media.widget_icon_plug'), this.chargeInk, this.small ? 11 : 14)
+            this.charge()
+          }.width('100%').justifyContent(FlexAlign.End)
+        }
       }.width(this.small ? '46%' : '30%').alignItems(HorizontalAlign.End)
     }.width('100%').layoutWeight(1)
   }
 
   @Builder pressure(label: string, value: string) {
     Row({ space: 3 }) {
-      Text(label).fontSize(this.detailLabel).fontColor(this.muted).maxLines(1)
+      Text(label).fontSize(this.chipLabel).fontColor(this.muted).maxLines(1)
       Text(value || '—').layoutWeight(1).textAlign(TextAlign.End).fontSize(this.detailValue).minFontSize(9).maxFontSize(this.detailValue).fontWeight(FontWeight.Bold).fontColor(this.ink).maxLines(1)
     }.layoutWeight(1).accessibilityGroup(true)
   }
 
   @Builder metric(label: string, value: string) {
     Row({ space: 4 }) {
-      Text(label).fontSize(this.detailLabel).fontColor(this.muted).maxLines(1)
+      Text(label).fontSize(this.chipLabel).fontColor(this.muted).maxLines(1)
       Text(value).layoutWeight(1).textAlign(TextAlign.End).fontSize(this.detailValue).minFontSize(9).maxFontSize(this.detailValue)
         .maxLines(1).fontWeight(FontWeight.Medium).fontColor(this.ink)
-    }.width('100%').accessibilityGroup(true)
+    }.width('100%').height(this.chipHeight).padding({ left: this.chipInset, right: this.chipInset })
+      .borderRadius(this.chipHeight / 2).backgroundColor(this.surface).accessibilityGroup(true)
   }
 
   @Builder pressures() {
-    Column({ space: this.demoMap ? (this.compact ? 2 : 4) : this.compact ? 5 : 8 }) {
-      Text(this.data.tireAlert ? '胎压异常 · bar' : '胎压 · bar').fontSize(this.detailLabel)
-        .fontColor(this.data.tireAlert ? this.sentryInk : this.muted).maxLines(1)
+    Column() {
+      Row() {
+        Text(this.data.tireAlert ? '胎压异常' : '胎压').fontSize(this.chipLabel)
+          .fontColor(this.data.tireAlert ? this.sentryInk : this.muted).maxLines(1)
+        Text('bar').fontSize(this.chipLabel).fontColor(this.muted)
+      }.width('100%').justifyContent(FlexAlign.SpaceBetween)
       Row({ space: 4 }) {
         this.pressure('左前', this.data.tireBars[0])
         this.pressure('右前', this.data.tireBars[1])
@@ -227,19 +270,59 @@ export struct WidgetBody {
         this.pressure('左后', this.data.tireBars[2])
         this.pressure('右后', this.data.tireBars[3])
       }.width('100%')
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').height(this.chipHeight * 2.5).justifyContent(FlexAlign.SpaceEvenly)
+      .padding({ left: this.chipInset, right: this.chipInset }).borderRadius(13).backgroundColor(this.surface)
   }
 
-  @Builder readings() {
-    Column({ space: this.demoMap ? (this.compact ? 1 : 4) : this.compact ? 4 : 7 }) {
-      this.metric('车门', this.data.locked === '锁状态未知' ? '—' : this.data.locked)
-      this.metric('车内温度', this.data.inside)
-      if (this.data.odometer) { this.metric('总里程', this.data.odometer) }
-    }.width('100%')
+  @Builder readings(fields: string[]) {
+    Column({ space: this.chipGap }) {
+      ForEach(fields, (field: string) => {
+        if (field === 'tires') {
+          this.pressures()
+        } else if (field === 'doors') {
+          this.metric('车门', this.data.locked === '锁状态未知' ? '—' : this.data.locked)
+        } else if (field === 'temperature') {
+          this.metric('车温', this.data.inside)
+        } else if (field === 'mileage' && !!this.data.odometer) {
+          this.metric('里程', this.data.odometer)
+        }
+      }, (field: string) => field)
+    }.layoutWeight(1)
   }
 
-  @Builder exampleRoads() {
-    Image(this.dark ? $r('app.media.widget_roads_dark') : $r('app.media.widget_roads_light'))
+  private inlineText(key: string, count: number): string {
+    const width = (this.bodyWidth + 10 - 3 * (count - 1)) / count;
+    const tiny = width < 56;
+    const withUnit = width >= 79 || tiny;
+    if (key === 'tires') {
+      if (this.data.tireAlert) return '胎压 异常';
+      let lowest = Infinity;
+      for (const bar of this.data.tireBars) {
+        const n = Number(bar);
+        if (bar && Number.isFinite(n) && n >= 0) lowest = Math.min(lowest, n);
+      }
+      return (tiny ? '' : '胎压 ') + (Number.isFinite(lowest) ? lowest.toFixed(2) : '—') + (withUnit ? ' bar' : '');
+    }
+    if (key === 'doors') return (tiny ? '' : '车门 ') + (this.data.locked === '锁状态未知' ? '—' : this.data.locked);
+    if (key === 'temperature') return (tiny ? '' : '车温 ') + this.data.inside.replace('.0℃', '℃');
+    const distance = this.data.odometer.replace(' km', '');
+    return (tiny ? '' : '里程 ') + (width < 79 ? distance.replace(/,/g, '') : distance) + (withUnit ? ' km' : '');
+  }
+
+  @Builder inlineRow(fields: string[]) {
+    Row({ space: 3 }) {
+      ForEach(fields, (key: string) => {
+        Text(this.inlineText(key, fields.length))
+          .layoutWeight(1).height(this.inlineHeight).textAlign(TextAlign.Center).maxLines(1)
+          .minFontSize(7).maxFontSize(Math.min(this.small ? 10 : 12, this.inlineHeight * 0.65))
+          .fontWeight(FontWeight.Medium).fontColor(key === 'tires' && this.data.tireAlert ? this.sentryInk : this.ink)
+          .padding({ left: 2, right: 2 }).borderRadius(this.inlineHeight / 2).backgroundColor(this.surface)
+      }, (key: string) => key)
+    }.width(this.bodyWidth + 10).height(this.inlineHeight).margin({ top: 2 })
+  }
+
+  @Builder roads() {
+    Image(this.liveMap ? this.data.mapImage : (this.dark ? $r('app.media.widget_roads_dark') : $r('app.media.widget_roads_light')))
       .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
     Row() {}.width('100%').height('100%').opacity(0.95).accessibilityLevel('no')
       .linearGradient({ direction: GradientDirection.Right,
@@ -268,37 +351,56 @@ export struct WidgetBody {
       .accessibilityGroup(true).accessibilityText('查看车辆演示位置，世纪公园').onClick(() => this.dispatch('location', ''))
   }
 
+  @Builder liveLocation() {
+    Column() {
+      Column({ space: 1 }) {
+        Text(this.data.stale ? '缓存位置 ›' : '车辆位置 ›').fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.ink).maxLines(1)
+        Text('高德地图').fontSize(10).fontColor(this.muted).maxLines(1)
+      }.alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8, top: 5, bottom: 5 })
+        .margin({ bottom: 6 }).backgroundColor(this.surface).borderRadius(8)
+    }.layoutWeight(1).height('100%').justifyContent(FlexAlign.End)
+      .accessibilityGroup(true).accessibilityText('查看车辆位置').onClick(() => this.dispatch('location', ''))
+  }
+
   @Builder details() {
-    Row({ space: this.compact ? 8 : 16 }) {
-      if (this.demoMap) {
-        Column({ space: this.compact ? 3 : 7 }) {
-          if (this.hasPressure) { this.pressures() }
-          this.readings()
-        }.layoutWeight(1)
+    Row({ space: 8 }) {
+      if (this.liveMap) {
+        this.readings(this.data.fields)
+        this.liveLocation()
+      } else if (this.demoMap) {
+        this.readings(this.data.fields)
         this.exampleLocation()
+      } else if (this.data.fields.length > 1) {
+        this.readings(this.data.fields.slice(0, this.columnSplit))
+        this.readings(this.data.fields.slice(this.columnSplit))
       } else {
-        if (this.hasPressure) { Column() { this.pressures() }.layoutWeight(1) }
-        Column() { this.readings() }.layoutWeight(1)
+        this.readings(this.data.fields)
       }
-    }.width('100%').layoutWeight(1)
+    }.width(this.bodyWidth + 14).layoutWeight(1)
   }
 
   build() {
     Column() {
       Stack({ alignContent: Alignment.TopStart }) {
-        if (this.demoMap) { this.exampleRoads() }
+        if (this.liveMap || this.demoMap) { this.roads() }
         Column() {
           this.header()
-          if (this.large) {
+          if (this.large && (this.liveMap || this.demoMap || this.data.fields.length > 0)) {
             Column() { this.overview() }.width('100%').height(this.summaryHeight)
             this.details()
           } else {
             this.overview()
+            if (this.inlineRows === 2) {
+              this.inlineRow(this.data.fields.slice(0, 2))
+              this.inlineRow(this.data.fields.slice(2))
+            } else if (this.inlineRows === 1) {
+              this.inlineRow(this.data.fields)
+            }
           }
         }.width(this.upperSize).height(this.upperSize)
           .padding({ left: this.metrics.contentSide / this.upperScale, right: this.metrics.contentSide / this.upperScale,
             top: this.metrics.top / this.upperScale,
-            bottom: (this.metrics.tight ? 1 : this.compact ? 3 : 5) / this.upperScale })
+            bottom: this.bottom / this.upperScale })
           .scale({ x: this.upperScale, y: this.upperScale, centerX: 0, centerY: 0 })
       }.width('100%').layoutWeight(1).backgroundColor(this.overviewColor)
         .borderRadius({ topLeft: 23, topRight: 23 }).clip(true)
@@ -309,7 +411,7 @@ export struct WidgetBody {
           this.action('后备箱', 'trunk', this.data.directTrunk, this.data.trunkOpen ? $r('app.media.widget_icon_tailgate_open') : $r('app.media.widget_icon_tailgate'), this.data.canTrunk, this.data.trunkOpen)
           this.action('寻车', 'find', this.data.directFind, $r('app.media.widget_icon_find'), this.data.canFind, false)
         }
-      }.width('100%').height(this.metrics.actionHeight).backgroundColor(this.surface)
+      }.width('100%').height(this.barHeight).backgroundColor(this.surface)
         .borderRadius({ bottomLeft: 23, bottomRight: 23 }).clip(true)
         .padding({ left: this.metrics.side, right: this.metrics.side })
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)

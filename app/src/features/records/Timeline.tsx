@@ -46,6 +46,8 @@ export function tripTimeline(trip: Trip | undefined, readings?: TrackSample[]) {
   });
 }
 
+export const chargeSampleGap = 15 * 60_000;
+
 export function chargeTimeline(charge: Charge | undefined): MetricSample[] {
   if (!charge) return [];
   const timed = charge.powerTimeline?.length ? charge.powerTimeline : charge.powers;
@@ -73,7 +75,7 @@ function closest(samples: { at: number }[], at: number) {
 }
 
 // A separate segment for each gap keeps single readings visible without joining missing observations.
-function seriesPath(samples: MetricSample[], field: 'value' | 'soc', x: (at: number) => number,
+export function seriesPath(samples: MetricSample[], field: 'value' | 'soc', x: (at: number) => number,
   y: (v: number) => number, maxGap: number, baseline?: number) {
   let line = '', area = '', segment = '', firstX = '', lastX = '', previous: number | undefined;
   function close() {

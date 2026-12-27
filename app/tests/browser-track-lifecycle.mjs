@@ -35,9 +35,9 @@ async function exercise() {
     vehicleId: 'first', profileScope: 'one', tripScope: 'one:first',
     // The trip carries its full route, so there is no prior-account track to load.
     localTrack: () => undefined, canSee: () => true, canSeeTripLocation: () => true, setToast() {} };
-  const show = value => flushSync(() => {
+  const show = (value, record = trip) => flushSync(() => {
     root.render(h(QueryClientProvider, { client }, value &&
-      h(ModelSnapshot, { value }, h(ExportTrack, { trip, close() {} }))));
+      h(ModelSnapshot, { value }, h(ExportTrack, { trip: record, close() {} }))));
   });
   const until = async test => {
     for (let i = 0; i < 300; i++) {
@@ -64,6 +64,32 @@ async function exercise() {
     result[name] = stage.calls;
     show(null);
   }
+  const withSpeed = { ...trip, id: 'live-2', speeds: [{ at: start, value: 20 }] };
+  const pick = label => [...document.querySelectorAll('.track-export-sheet button')].find(el => el.textContent === label);
+  const checked = label => pick(label)?.getAttribute('aria-pressed') === 'true';
+  const click = label => flushSync(() => pick(label).click());
+  const openPng = record => {
+    show(model, record);
+    click('PNG 长图');
+  };
+  openPng(withSpeed);
+  click('车速');
+  click('路线地图');
+  click('起终点地址');
+  show(null);
+  openPng(trip);
+  result.sparse = [!!pick('车速'), checked('路线地图'), checked('起终点地址')];
+  click('日期与时间');
+  show(null);
+  openPng(withSpeed);
+  result.restored = ['车速', '日期与时间', '路线地图', '起终点地址'].map(checked);
+  show({ ...model, profileScope: 'two' }, withSpeed);
+  result.other = ['车速', '日期与时间', '路线地图', '起终点地址'].map(checked);
+  show(model, withSpeed);
+  click('恢复默认');
+  show(null);
+  openPng(withSpeed);
+  result.reset = ['车速', '日期与时间', '路线地图', '起终点地址'].map(checked);
   root.unmount();
   client.clear();
   return result;
@@ -81,7 +107,12 @@ try {
   }
   assert.equal(cases.inPicker.filter(m => m === 'saveTripFile').length, 1);
   assert.equal(cases.inPicker.at(-1), 'deleteFile');
+  assert.deepEqual(cases.sparse, [false, false, true]);
+  assert.deepEqual(cases.restored, [false, false, false, true]);
+  assert.deepEqual(cases.other, [true, true, true, false]);
+  assert.deepEqual(cases.reset, cases.other);
   assert.deepEqual(page.errors, []);
+  console.log('PASS poster choices across sparse trips, account switch and reset');
   console.log('PASS track export revocation, vehicle/account switch, unmount, picker handoff and cleanup');
 } finally {
   await page.close();

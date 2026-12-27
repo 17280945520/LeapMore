@@ -26,6 +26,12 @@
 :is(.mine-page, .settings-detail) .list-row .v { font-size: 13px; gap: 12px; max-width: 44%; overflow-wrap: anywhere; }
 :is(.mine-page, .settings-detail) .list-row .v svg { flex: none; width: 16px; height: 16px; }
 :is(.mine-page, .settings-detail) .list-row.tap:active, .profile-edit:active { opacity: .65; }
+.settings-fold > summary { list-style: none; }
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold[open] > summary .v svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-fold > summary .v svg { transition: transform var(--motion-expand, 180ms var(--ease-out)); }
+}
 .logout-action {
   display: block; width: 100%; min-height: 50px; font-size: 16px; font-weight: 500; border: 0;
   border-radius: 15px; color: var(--danger-ink); background: var(--card-2);

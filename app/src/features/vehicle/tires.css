@@ -17,7 +17,7 @@ html[data-theme=dark] :is(.tire-overview, .tire-range) {
 .hero[data-tires] :is(.hero-top, .hero-metrics) { flex: none; }
 .vehicle-scene[data-schematic] { opacity: 0; visibility: hidden; }
 .vehicle-scene[data-tire-view], .vehicle-scene[data-tire-view] .home-model button { pointer-events: none; }
-.vehicle-scene[data-tire-view] .home-model iframe {
+.vehicle-scene[data-tire-view] .home-model :is(iframe, .model-preview) {
   -webkit-mask-image: linear-gradient(black 92%,transparent);
   mask-image: linear-gradient(black 92%,transparent);
 }

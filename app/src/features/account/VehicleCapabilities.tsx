@@ -1,6 +1,6 @@
 import type { Capability } from '../../data/types';
 import { Row, Section } from '../../ui/components';
-import { Icon } from '../../ui/Icon';
+import { SettingsFold } from '../settings/SettingsPage';
 import { useSavedPageView } from '../../ui/pageNavigation';
 import { capabilityGroups } from './vehicleAccess';
 
@@ -21,14 +21,10 @@ export function VehicleCapabilities({ rows }: { rows: readonly Capability[] }) {
   return <>
     {(limited.length > 0 || available.length > 0) && <Section title="车辆支持的功能">
       {limited.map(item => <CapabilityRow key={item.key} item={item} />)}
-      {available.length > 0 && <details className="capability-fold" data-page-fold="available-features"
-        open={saved?.folds['available-features']}>
-        <summary className="list-row tap">
-          <span className="ic"><Icon name="check" size={19} /></span>
-          <span className="t">可用功能</span><span className="v">{available.length} 项<Icon name="chevrond" size={14} /></span>
-        </summary>
+      {available.length > 0 && <SettingsFold className="capability-fold" foldKey="available-features"
+        title="可用功能" value={available.length + ' 项'} icon="check" open={saved?.folds['available-features']}>
         {available.map(item => <CapabilityRow key={item.key} item={item} />)}
-      </details>}
+      </SettingsFold>}
     </Section>}
     {bluetooth.length > 0 && <Section title="蓝牙钥匙">
       {bluetooth.map(item => <CapabilityRow key={item.key} item={item} />)}

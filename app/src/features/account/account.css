@@ -163,9 +163,6 @@
 .vehicle-access .shared-grants b { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .vehicle-access .shared-grants p { margin: 3px 0 0; font-size: 12px; line-height: 1.45; }
 .vehicle-access .shared-grants [data-attention=true] .pill { color: var(--warning-ink); background: var(--warning-surface); }
-.capability-fold summary { list-style: none; }
-.capability-fold summary::-webkit-details-marker { display: none; }
-.capability-fold[open] summary .v svg { transform: rotate(180deg); }
 
 .backend-upgrade {
   color: var(--text2); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere;

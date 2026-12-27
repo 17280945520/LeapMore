@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Point, Trip } from '../src/data/ha/measurements.ts';
-import { trackCsv, trackImage, trackPointCount, withTrackSamples } from '../src/features/records/trackExport.ts';
+import { posterMetrics, prepareTrack, trackCsv, trackImage, trackPointCount, withTrackSamples } from '../src/features/records/trackExport.ts';
 import { project } from '../src/features/vehicle/amapProjection.ts';
 import { mapPoint } from '../src/features/vehicle/mapPoint.ts';
 import { projectTrack } from '../src/features/records/trackPoster.ts';
@@ -14,6 +14,22 @@ const trip: Trip = {
   complete: true, gap: false, route: [], speeds: [], socStart: 82, socEnd: 80,
 };
 const rows = (record: Trip) => trackCsv(record).trimEnd().split('\r\n').slice(1).map(line => line.split(','));
+
+test('长图指标与详情共用有效采样和续航口径，空值不列为可选项', () => {
+  const raw = { ...trip, route: [point(0), point(60), point(90, NaN)], rangeStartKm: 310, rangeEndKm: 300,
+    speeds: [{ at: start + 60_000, value: 0 }, { at: start, value: 0 }, { at: start + 70_000, value: 42 },
+      { at: start - 1, value: 120 }] };
+  const metrics = (row: Trip) => Object.fromEntries(posterMetrics(row, prepareTrack(row)).map(([id, , value]) => [id, value]));
+  const data = metrics(raw);
+  assert.equal(data.peak, 42);
+  assert.equal(data.stopped, 1);
+  assert.equal(data.points, 2);
+  assert.equal(data.achievement, 62);
+  assert.equal(data.used, 2);
+  assert.equal(metrics({ ...raw, rangeComparable: false }).achievement, undefined);
+  assert.equal(metrics(trip).peak, undefined);
+  assert.equal(metrics(trip).startRange, undefined);
+});
 
 test('导出原始轨迹，按时间排序，保留零读数、负温度及毫秒时间，不对缺测值插值', () => {
   const raw = { ...trip, route: [point(600), point(0, 31.2000001), point(30, 31.201), point(30, 31.202)],

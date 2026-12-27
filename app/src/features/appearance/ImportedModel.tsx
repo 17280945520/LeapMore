@@ -8,6 +8,7 @@ import { applyLocalPaint, disposeLocalScene, parseLocalScene, sceneBounds } from
 import { frameImported, importedWheels, projectImportedWheels } from './importedTireView';
 import { importedRoad, importedRollers } from './importedDrive';
 import type { TireProjection, TireView } from './tireView';
+import { saveModelPreview } from '../../ui/modelPreview';
 
 export { disposeLocalScene, parseLocalScene } from './importedScene';
 
@@ -90,6 +91,7 @@ export function ImportedModel(props: Props) {
     let environment: ReturnType<typeof studio>;
     let observer: ResizeObserver | undefined;
     let frameId = 0, ready = false, disposed = false;
+    let previewKey = '';
     let applied: string | undefined;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     let wheels: Vector3[] | null | undefined;
@@ -177,6 +179,19 @@ export function ImportedModel(props: Props) {
         turningLocked.current = progress > 0;
         car.rotation.y = frameImported(camera, size, width, height, options.home, rotation.current, view, progress);
         renderer.render(scene, camera);
+        if (document.documentElement.dataset.platform === 'ios' && !reduced?.matches && progress === target &&
+          !pointer.current && typeof createImageBitmap === 'function') {
+          // Imported files draw directly into this page. Only save a settled
+          // composition, never an image for every frame of driving animation.
+          const key = [width, height, options.home, options.paint, progress, rotation.current].join('/');
+          if (key !== previewKey) {
+            previewKey = key;
+            void createImageBitmap(surface).then(frame => {
+              if (disposed || previewKey !== key) frame.close();
+              else saveModelPreview(surface, frame);
+            }).catch(() => {});
+          }
+        }
         if (progress !== target || (!progress && !request && options.motionLevel && !driving && options.home && !reduced?.matches)) schedule();
         else if (request && options.onTireProjection) {
           const key = [width, height, request.top, request.bottom].join('/');
@@ -263,7 +278,9 @@ export function ImportedModel(props: Props) {
         if (dx) turn(dx * 2 * Math.PI / Math.max(1, event.currentTarget.clientWidth));
         point.x = event.clientX;
       }}
-      onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}
+      onLostPointerCapture={event => {
+        if (pointer.current?.id === event.pointerId) { pointer.current = null; redraw.current(); }
+      }}
       onPointerCancel={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}
       onDoubleClick={() => turn(0)}
       onKeyDown={event => {

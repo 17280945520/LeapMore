@@ -13,7 +13,7 @@ import { Icon } from '../../ui/Icon';
 import { PullToRefresh } from '../../ui/PullToRefresh';
 import { ChargePool, chargeLevel } from './ChargeDisplay';
 import { isToday, pressureBar } from './homeSummary';
-import { mapPoint } from './Location';
+import { mapPoint, useVehicleAddress } from './Location';
 import { ParkingPhoto } from './ParkingPhoto';
 import { VehicleMap, homeMapAnchor } from './AmapView';
 import { useChargingConfig, usePreheatSchedules } from './chargeSchedules';
@@ -53,13 +53,18 @@ function RefreshVehicle({ active }: { active: boolean }) {
 
 const HomeMap = memo(function HomeMap({ active, lat, lon, illustrated }: { active: boolean; lat: number; lon: number; illustrated: boolean }) {
   const { pathname } = useLocation();
-  const keep = pathname === '/location' || active || Capacitor.getPlatform() === 'android' && ['/home', '/records', '/energy', '/mine'].includes(pathname);
+  const platform = Capacitor.getPlatform();
+  const inRecords = pathname === '/records' || pathname === '/records-source' ||
+    pathname.startsWith('/trips/') || pathname.startsWith('/charges/');
+  const keep = active || pathname === '/location' ||
+    (platform === 'android' || platform === 'ios') && (inRecords || ['/home', '/energy', '/mine'].includes(pathname));
   const [retained, setRetained] = useState(false);
   useEffect(() => {
     if (active || !keep) setRetained(active && keep);
   }, [active, keep]);
   if (!active && !(keep && retained)) return null;
-  return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview illustrated={illustrated} /></div>;
+  return <div className="home-mini-map"><VehicleMap active={active} lat={lat} lon={lon} height="100%" preview
+    minimal={platform === 'android'} illustrated={illustrated} /></div>;
 });
 
 export function Home({ active, modelSlot, basicState, tires, toggleTires, driveReview }: {
@@ -87,6 +92,7 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
     if (!active || !photoVisible || picture !== photoScope) showPicture(undefined);
   }, [active, photoVisible, photoScope, picture]);
   const point = v.location && v.location.coordinate !== 'unknown' ? mapPoint(v.location) : null;
+  const { address } = useVehicleAddress(point, active);
   const level = chargeLevel(v.soc);
   const reev = v.powertrain === 'reev';
   const offline = model.scenario === 'offline';
@@ -161,10 +167,10 @@ export function Home({ active, modelSlot, basicState, tires, toggleTires, driveR
       <div className="grid2">
         <HomeClimate active={active} />
         {model.canSee('location') ? <div className="card map-card">
-          <Link to="/location" className="home-map-link" aria-label="查看车辆位置">
+          <Link to="/location" className="home-map-link" aria-label="查看车辆位置" aria-description={address}>
             {point ? <HomeMap active={active} lat={point.lat} lon={point.lon}
               illustrated={model.simulated} /> : active && <div className="map-bg" />}
-            <span className="home-map-title">车辆位置</span>
+            {address && <span className="home-map-title" title={address}><bdi dir="ltr">{address.replace(/\s*·\s*/g, '·')}</bdi></span>}
             {!point && <span className="map-missing">暂无定位</span>}
             {point && <span className="map-pin" aria-hidden="true" style={{ left: 100 * homeMapAnchor.x + '%', top: 100 * homeMapAnchor.y + '%' }}><Icon name="carFill" size={19} /></span>}
           </Link>

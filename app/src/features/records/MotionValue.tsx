@@ -1,11 +1,11 @@
+import { motionTiming } from '../../ui/iosMotion';
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import { MotionRefresh, whenVisible } from './useChartReveal';
 import './data-motion.css';
 
-// The two retained record pages share the last visible values for each
-// summary column. Switching datasets rolls from the previous reading, while
-// returning to the same dataset leaves its digits still.
-export const SummaryReadings = createContext<Map<number, string> | undefined>(undefined);
+// Trip and charge columns have different units. Show the destination values
+// immediately, and roll only changes within the same visible summary.
+export const SummaryActive = createContext<boolean | undefined>(undefined);
 
 // Keep one accessible, selectable reading. Only the temporary visual layer rolls.
 export function MotionValue({ text, index = 0, initialOnly = false, pending = false }: {
@@ -13,24 +13,27 @@ export function MotionValue({ text, index = 0, initialOnly = false, pending = fa
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const refresh = useContext(MotionRefresh);
-  const readings = useContext(SummaryReadings);
-  const last = useRef({ text: '', refresh });
+  const active = useContext(SummaryActive);
+  const last = useRef({ text: active === undefined ? '' : text, refresh, active });
   useLayoutEffect(() => {
     if (pending) return;
+    if (active === false || active !== last.current.active) {
+      last.current = { text, refresh, active };
+      return;
+    }
     const element = ref.current!;
-    const previous = last.current.refresh === refresh ? readings?.get(index) ?? last.current.text : '';
+    const previous = last.current.refresh === refresh ? last.current.text : '';
     if (previous === text) return;
     if (initialOnly && /\d/.test(previous)) return;
     const stop = whenVisible(element, () => {
-      last.current = { text, refresh };
-      readings?.set(index, text);
+      last.current = { text, refresh, active };
       return roll(element, previous, text, Math.min(index * 12, 36));
     });
     return () => {
       stop();
       element.querySelector('.dm-rolls')?.remove();
     };
-  }, [text, index, refresh, initialOnly, readings, pending]);
+  }, [text, index, refresh, initialOnly, active, pending]);
   if (pending) return <span className="dm-pending" aria-busy="true"><span className="sr-only">正在读取</span></span>;
   return <span ref={ref} className="dm-value"><span className="dm-source">{text}</span></span>;
 }
@@ -82,9 +85,8 @@ function roll(element: HTMLElement, previous: string, next: string, delay: numbe
 
   const animations = changes.flatMap(({ incoming, outgoing }, index) => {
     const options: KeyframeAnimationOptions = {
-      duration: changing ? 360 : 177,
+      ...(changing ? motionTiming('reading', 360, 'ease-in-out') : motionTiming('fade', 177)),
       delay: delay + Math.min(index * 12, 36),
-      easing: changing ? 'ease-in-out' : 'cubic-bezier(.23,1,.32,1)',
       fill: 'both'
     };
     const distance = (outgoing ? .60 : .26) * direction;

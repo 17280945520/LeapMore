@@ -1,3 +1,4 @@
+import { motionTiming } from './ui/iosMotion';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -5,6 +6,7 @@ import { useSystemBars } from './platform/useSystemBars';
 import { focusManager } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { BackendConnect } from './features/account/BackendConnect';
+import { harmonyNavigation, nativeSettings } from './platform/settings';
 import { receiveInvitation } from './data/backend/pairing';
 import { VehicleEnergy } from './features/account/VehicleEnergy';
 import { Login, Subaccount, VehicleAccess, VehicleList, VehicleName } from './features/account/pages';
@@ -19,7 +21,7 @@ import { AccountProfile } from './features/settings/AccountProfile';
 import { AboutPage, AppUpdateNotice, AppUpdateProvider } from './features/settings/AppUpdates';
 import { PublishWidget, WidgetAction, WidgetControl, WidgetPreview } from './features/vehicle/Widgets';
 import { CommandProvider, useCommandVisibility } from './features/vehicle/commands';
-import { PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
+import { launcherShortcutPath, PublishQuickControls, QuickAction, QuickControlSettings } from './features/vehicle/QuickControls';
 import { VehicleControl } from './features/vehicle/VehicleControl';
 import { SentryCheck } from './features/vehicle/useLiveSentry';
 import { ControlsProvider } from './features/vehicle/controls';
@@ -27,11 +29,11 @@ import { useNavigationModel, useNotice } from './features/context';
 import { useSetting } from './data/preferences';
 import { IosTabBar, SlidingSelector } from './ui/SlidingSelector';
 import { usePageScroll } from './ui/usePageScroll';
-import { restorePageScroll, useSavedPageView } from './ui/pageNavigation';
+import { restorePageScroll, useSavedPageView, tabs } from './ui/pageNavigation';
 import { useSwipeBack } from './ui/useSwipeBack';
 import { tabSwipeRouteKey, useTabSwipe } from './ui/useTabSwipe';
 import { Icon } from './ui/Icon';
-import { Sheet, SheetButtons, useAndroidBack, useIosEdgeBack } from './ui/components';
+import { Sheet, SheetButtons, useNativeBack, useIosEdgeBack } from './ui/components';
 import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
 import { deferred } from './ui/deferred';
@@ -54,10 +56,6 @@ const DrivingLock = deferred(() => vehicle().then(m => m.DrivingLock));
 const EnergySurface = deferred(() => import('./features/records/Energy').then(m => m.EnergySurface));
 const CabinRemotePage = deferred(() => import('./features/vehicle/ProximityPage').then(m => m.CabinRemotePage));
 
-const tabs = [
-  ['/home', '车辆', 'carFill'], ['/records', '记录', 'routeFill'],
-  ['/energy', '统计', 'statsFill'], ['/mine', '我的', 'userFill'],
-] as const;
 const tabLabels = tabs.map(([, label]) => label);
 const tabIcons = tabs.map(([, , icon]) => <Icon key={icon} name={icon} size={23} />);
 const mineRoutes = ['/mine', '/mine/appearance', '/mine/experiments', '/mine/profile', '/mine/privacy', '/mine/cache', '/mine/about', '/mine/reward', '/amap'];
@@ -73,16 +71,23 @@ function NativeLinks() {
   const latestNavigate = useRef(navigate);
   useLayoutEffect(() => { latestNavigate.current = navigate; }, [navigate]);
   useEffect(() => {
-    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() === 'openharmony') return;
-    const listener = NativeApp.addListener('appStateChange', ({ isActive }) => focusManager.setFocused(isActive));
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() === 'openharmony' && !harmonyNavigation()) return;
+    const onFocus = ({ isActive }: { isActive: boolean }) => focusManager.setFocused(isActive);
+    const listener = Capacitor.getPlatform() === 'openharmony'
+      ? nativeSettings.addListener('appStateChange', onFocus) : NativeApp.addListener('appStateChange', onFocus);
     return () => { focusManager.setFocused(undefined); void listener.then(x => x.remove()).catch(() => {}); };
   }, []);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let receivedWidgetLink = false;
     let lastUrl = '', lastOpen = 0;
+    let lastInvitation = '', forgetInvitation = 0;
     const open = (url: string) => {
+      if (lastInvitation && url === lastInvitation) return;
       if (receiveInvitation(url)) {
+        lastInvitation = url;
+        window.clearTimeout(forgetInvitation);
+        forgetInvitation = window.setTimeout(() => { lastInvitation = ''; }, 1200);
         receivedWidgetLink = true;
         latestNavigate.current('/backend');
         return;
@@ -128,14 +133,20 @@ function NativeLinks() {
       const take = () => {
         if (document.hidden || running) return;
         running = true;
-        void widgetBridge.take().then(({ action, target }) => {
-          if (action && target) open('com.leapmore.app://widget/quick?' + new URLSearchParams({ action, target }));
+        void widgetBridge.take().then(({ action, target, invitation, slot }) => {
+          if (invitation) {
+            if (invitation.startsWith('com.leapmore.app://pair#')) open(invitation);
+          } else if (slot) {
+            const path = launcherShortcutPath(slot);
+            if (path) latestNavigate.current(path);
+          } else if (action && target) open('com.leapmore.app://widget/quick?' + new URLSearchParams({ action, target }));
           else if (action) open('com.leapmore.app://widget/action?action=' + encodeURIComponent(action));
         }).catch(() => {}).finally(() => { running = false; });
       };
+      if (Capacitor.getPlatform() === 'openharmony') take();
       const timer = setInterval(take, 1250);
       document.addEventListener('visibilitychange', take);
-      stopPolling = () => { clearInterval(timer); document.removeEventListener('visibilitychange', take); };
+      stopPolling = () => { window.clearTimeout(forgetInvitation); clearInterval(timer); document.removeEventListener('visibilitychange', take); };
     }
     if (Capacitor.getPlatform() === 'openharmony') return stopPolling;
     const listener = NativeApp.addListener('appUrlOpen', e => open(e.url));
@@ -212,7 +223,7 @@ function Screen() {
     ['/welcome', '/login', '/login/code', '/subaccount'].includes(path);
   const publicRoutes = [...authRoutes, '/vehicle-access', '/states'];
   const main = m.booted && !m.expired && m.activeId && tab >= 0;
-  useAndroidBack(!!main);
+  useNativeBack(!!main);
   const diagnosticViewer = path === '/states' && new URLSearchParams(location.search).get('check') === '3d';
   const homeKey = m.booted && !m.expired && m.mode && m.activeId ? JSON.stringify([m.mode, m.cloudKey, m.activeId]) : '';
   const hasRecordTabs = m.mileage;
@@ -256,14 +267,13 @@ function Screen() {
   useLayoutEffect(() => {
     const from = previousTab.current;
     previousTab.current = main ? tab : -1;
-    // A swipe already animates the arriving page. Android also re-rasterizes
-    // the entire scrolling WebView when its root gains a transient transform.
-    if (platform === 'android' || screen.current?.classList.contains('tab-swipe-active')) return;
+    if (document.documentElement.dataset.androidPage || screen.current?.classList.contains('tab-swipe-active')) return;
     if (!main || from < 0 || from === tab || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const entry = body.current?.animate?.([
+    // Older Android WebViews re-rasterize the whole scroller on transform.
+    const entry = body.current?.animate?.(platform === 'android' ? [{ opacity: .65 }, { opacity: 1 }] : [
       { opacity: .88, transform: `translateX(${tab > from ? 8 : -8}px)` },
       { opacity: 1, transform: 'translateX(0)' },
-    ], { duration: 170, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+    ], motionTiming('tab', 170));
     return () => entry?.cancel();
   }, [main, tab, platform]);
   const focus = useRef(path);

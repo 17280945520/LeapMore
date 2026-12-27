@@ -71,6 +71,16 @@ html:is([data-platform=android],[data-platform=ios]) .charging-status[data-fill=
 .uc-metrics dt { color: var(--uc-pool-text); font-size: 12px; line-height: 18px; }
 .uc-metrics dd { margin: 2px 0 0; color: var(--uc-pool-ink); font: 530 clamp(21px,5.9vw,25px)/1.23 "Helvetica Neue",Arial,sans-serif; letter-spacing: -.035em; white-space: nowrap; }
 .uc-metrics small { font-size: 12px; letter-spacing: 0; font-weight: 440; color: var(--uc-pool-text); }
+.uc-estimate {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+  margin-top: 16px; padding-top: 13px; border-top: 1px solid color-mix(in srgb, var(--uc-pool-ink) 13%, transparent);
+  color: var(--uc-pool-text); font-size: 12px; line-height: 18px;
+}
+.uc-estimate > div { display: grid; gap: 2px; }
+.uc-estimate > div:last-child { margin-left: auto; text-align: right; }
+.uc-estimate strong { color: var(--uc-pool-ink); font: 540 23px/1.22 var(--numeric); white-space: nowrap; }
+.uc-estimate small { margin: 0 7px 0 3px; font: 450 13px/1.25 var(--font, sans-serif); }
+.uc-estimate b { font-size: 14px; font-weight: 550; color: var(--uc-pool-ink); }
 .uc-dial {
   position: relative; width: min(100%,248px); margin: 0 auto -1px; aspect-ratio: 1;
   touch-action: none; cursor: grab; user-select: none; border-radius: 50%;

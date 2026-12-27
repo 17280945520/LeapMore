@@ -3,9 +3,8 @@ import { util, url } from '@kit.ArkTS';
 import { preferences } from '@kit.ArkData';
 import { screenLock } from '@kit.BasicServicesKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { formProvider } from '@kit.FormKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
-import { Vault, VehicleSummary, widgetData, widgetPrefs, widgetSummary } from '../plugins/LeapNative';
+import { Vault, VehicleSummary, refreshWidget, widgetPrefs, widgetSummary } from '../plugins/LeapNative';
 import { sendBackend } from './WidgetBackend';
 import { runWidget, WidgetHost } from './WidgetWorker';
 
@@ -20,19 +19,19 @@ const base64 = new util.Base64Helper();
 const sessionKey = 'leapmotor-session';
 let running = false;
 
-async function digest(data: Uint8Array): Promise<Uint8Array> {
+export async function digest(data: Uint8Array): Promise<Uint8Array> {
   const hash = cryptoFramework.createMd('SHA256');
   await hash.update({ data: data });
   return (await hash.digest()).data;
 }
-async function sign(key: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+export async function sign(key: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
   const mac = cryptoFramework.createMac('SHA256');
   const secret = await cryptoFramework.createSymKeyGenerator('HMAC').convertKey({ data: key });
   await mac.init(secret);
   await mac.update({ data: data });
   return (await mac.doFinal()).data;
 }
-async function encrypt(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+export async function encrypt(key: Uint8Array, iv: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
   const secret = await cryptoFramework.createSymKeyGenerator('AES128').convertKey({ data: key });
   const cipher = cryptoFramework.createCipher('AES128|CBC|PKCS7');
   const params: cryptoFramework.IvParamsSpec = { algName: 'IvParamsSpec', iv: { data: iv } };
@@ -50,7 +49,7 @@ function matches(prefs: preferences.Preferences, formId: string, tap: WidgetTap)
   const snapshot = widgetSummary(prefs);
   return snapshot.directTarget === tap.target && snapshot.directActions?.[tap.slot] === tap.command;
 }
-async function send(raw: string, remaining: number): Promise<string> {
+export async function send(raw: string, remaining: number): Promise<string> {
   if (remaining <= 0) return '';
   const req = JSON.parse(raw) as RequestOptions;
   const address = url.URL.parseURL(req.url);
@@ -85,8 +84,7 @@ async function updateCards(context: common.FormExtensionContext, formId: string,
   prefs.putSync('direct-result-at', at);
   await prefs.flush();
   await Promise.all(Object.keys(prefs.getAllSync()).filter(key => key.startsWith('widget-')).map(key =>
-    formProvider.updateForm(key.substring(7), widgetData(prefs, prefs.getSync(key, 2) as number,
-      context.config.colorMode, context.config.fontSizeScale)).catch(() => {})));
+    refreshWidget(context, prefs, key.substring(7)).catch(() => {})));
 }
 
 export async function handleWidgetTap(context: common.FormExtensionContext, formId: string, message: string): Promise<void> {

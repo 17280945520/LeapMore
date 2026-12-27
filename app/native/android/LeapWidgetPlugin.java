@@ -33,8 +33,8 @@ public class LeapWidgetPlugin extends Plugin {
         SharedPreferences prefs = storage(getContext());
         String snapshot = value.toString();
         SharedPreferences.Editor edit = prefs.edit().putString("snapshot", snapshot);
-        // Changing typography is not a new report and must not extend direct control.
-        if (!onlyScaleChanged(prefs.getString("snapshot", "{}"), snapshot)) {
+        // A layout edit is not a new report and must not extend direct control.
+        if (!onlyLayoutChanged(prefs.getString("snapshot", "{}"), snapshot)) {
             edit.putLong("at", System.currentTimeMillis());
         }
         edit.apply();
@@ -42,12 +42,15 @@ public class LeapWidgetPlugin extends Plugin {
         call.resolve();
     }
 
-    private static boolean onlyScaleChanged(String previous, String current) {
+    static boolean onlyLayoutChanged(String previous, String current) {
         try {
             JSONObject before = new JSONObject(previous), after = new JSONObject(current);
-            if (before.optDouble("upperScale", 1) == after.optDouble("upperScale", 1)) return false;
+            if (before.optDouble("upperScale", 1) == after.optDouble("upperScale", 1) &&
+                before.optString("layouts").equals(after.optString("layouts"))) return false;
             before.remove("upperScale");
             after.remove("upperScale");
+            before.remove("layouts");
+            after.remove("layouts");
             return before.toString().equals(after.toString());
         } catch (JSONException e) { return false; }
     }

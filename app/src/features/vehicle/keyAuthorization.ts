@@ -202,10 +202,12 @@ export async function authorizePhoneKey(driver: KeyAuthorizationDriver, client: 
     if (code === 'bluetooth_address') throw new Error('暂时读不到车辆蓝牙地址，本次没有申请钥匙。请稍后重试。');
     if (code === 'rate_limited') throw new Error('请求过于频繁，请稍后再试。');
     if (code === 'binding_mismatch') throw new Error('原钥匙和本次授权不匹配，已保留本机记录。请核对后端登录的子账号。');
+    if (code === 'bluetooth_signature')
+      throw new Error('云端返回签名校验异常，钥匙签发结果待确认。请先检查本机钥匙和后端记录，勿重复申请。');
     if (code === 'delivery_unknown' || code === 'activation_invalid')
-      throw new Error('暂时无法确认云端结果。请重新检查本机记录，确认没有钥匙后再手动同步。');
+      throw new Error('钥匙申请结果待确认。请先检查本机钥匙和后端记录，勿重复申请。');
     if (code === 'forbidden' && target.purpose === 'enroll') throw new Error('本机开通未获授权，请检查后端账号和配对权限。');
-    if (code === 'conflict') throw new Error('授权正在办理或记录已变化，请稍后重新检查。');
+    if (code === 'conflict') throw new Error('授权正在办理或记录已变化。请稍后重新检查状态，勿重复提交。');
     throw new Error(target.purpose === 'continue' ? '未能核实原钥匙，未申请新钥匙。请重新检查本机授权。' :
       '未能确认本机开通结果，请先检查钥匙状态。');
   } finally {

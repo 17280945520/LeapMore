@@ -17,6 +17,17 @@ import { Icon } from '../../ui/Icon';
 import { mapPoint, resolveDestination } from './navigationDestination';
 
 export { mapPoint } from './navigationDestination';
+
+// Both views use the same provider, cache and parked-vehicle restrictions.
+export function useVehicleAddress(point: ReturnType<typeof mapPoint> | null, active: boolean) {
+  const m = useModelContext();
+  const allowed = active && !m.expired && m.canSee('location');
+  const lookup = useAmapAddress(allowed && m.canResolveVehicleAddress ? point : null,
+    !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
+  const demoAddress = !!(allowed && m.simulated && point);
+  return { address: demoAddress ? '世纪公园 · 花木路' : lookup.data, demoAddress, isError: lookup.isError };
+}
+
 export function positionAge(model: Pick<ReturnType<typeof useModelContext>, 'simulated' | 'scenario'>, at: number | null | undefined) {
   if (!model.simulated) return at ? stamp(at) : '更新时间未知';
   return model.scenario === 'stale' ? '38 分钟前' : model.scenario === 'offline' ? '缓存位置' : '2 分钟前';
@@ -143,9 +154,7 @@ function VehicleLocation({ active }: { active: boolean }) {
   });
   const formatted = raw ? raw.lat.toFixed(m.simulated ? 4 : 6) + ', ' + raw.lon.toFixed(m.simulated ? 4 : 6) : '暂无定位';
   const updated = raw ? positionAge(m, raw.at) : '';
-  const addressResult = useAmapAddress(active && m.canResolveVehicleAddress ? point : null, !m.simulated, amapVehicleScope(m.profileScope, m.vehicle));
-  const demoAddress = m.simulated && point;
-  const address = demoAddress ? '世纪公园 · 花木路' : addressResult.data;
+  const { address, demoAddress, isError: addressError } = useVehicleAddress(point, active);
   const speed = m.current.driving && m.current.speedKmh != null ? Math.round(m.current.speedKmh) + ' km/h' : '';
   if (!permitted) return active ? <>
     <AppBar title="车辆位置" back="/home" returnToOrigin />
@@ -168,7 +177,7 @@ function VehicleLocation({ active }: { active: boolean }) {
         mapWindow={mapWindow} locationTarget={target} onLocateVehicle={returnToVehicle} illustrated={m.simulated} />
     </div>}
     {active && <>
-      <section className="card location-card" aria-label="车辆位置操作">
+      <section className="card location-card" data-snapshot-scroll="location" aria-label="车辆位置操作">
         <ControlNotice />
         <div className="loc-actions">
           <button type="button" className="btn ink-button" disabled={!point || !m.simulated && !ready} onClick={walkToCar}><Icon name="route" size={19} />步行到车</button>
@@ -176,7 +185,7 @@ function VehicleLocation({ active }: { active: boolean }) {
           {photoVisible && <button type="button" className="btn secondary" onClick={() => setPanel({ photo: photoScope })}><Icon name="camera" size={19} />驻车照片</button>}
         </div>
         {!key && !appleMaps && !m.simulated && <Hint>未配置高德 Key，当前位置仅显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>去配置</button></Hint>}
-        {addressResult.isError && <Hint kind="warn" icon="alert">地址解析失败，当前显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>{appleMaps ? '地图设置' : '检查高德 Key'}</button></Hint>}
+        {addressError && <Hint kind="warn" icon="alert">地址解析失败，当前显示坐标。<button className="link" onClick={() => setConfigureKey(true)}>{appleMaps ? '地图设置' : '检查高德 Key'}</button></Hint>}
         <FavoriteAddresses blocked={loadingDestination || !!reason('navigation')} navigateTo={navigateTo}
           mapAvailable={!!point} showFavorite={showFavorite} changeIcon={(fav, icon) => {
             if (icon === fav.icon) return;

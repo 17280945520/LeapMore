@@ -1,5 +1,6 @@
 import { kmBetween, type MetricSample, type Point, type TrackSample, type Trip } from '../../data/ha/measurements.ts';
-import { tripSampleGap } from '../../data/tripSampleMetrics.ts';
+import { tripSampleGap, tripSampleMetrics } from '../../data/tripSampleMetrics.ts';
+import { tripSocUsed } from '../../data/vehicleEnergy.ts';
 
 // The caller supplies one authorized trip and its full-resolution HA samples.
 // Keep the source coordinates: the interactive map has already converted WGS84.
@@ -46,7 +47,7 @@ function readings(trip: Trip, samples: MetricSample[] | undefined, min = -Infini
   return byTime;
 }
 
-function prepare(trip: Trip) {
+export function prepareTrack(trip: Trip) {
   const speed = readings(trip, trip.speeds, 0);
   const soc = readings(trip, trip.socSamples, 0, 100);
   for (const [at, value] of [[trip.startedAt, trip.socStart], [trip.endedAt, trip.socEnd]] as const) {
@@ -75,10 +76,38 @@ function prepare(trip: Trip) {
   return { route, speed, soc, temperature };
 }
 
-export type TrackData = ReturnType<typeof prepare>;
+export type TrackData = ReturnType<typeof prepareTrack>;
+
+// The chooser and the bitmap use the same filtered samples and units.
+export function posterMetrics(trip: Trip, data: TrackData) {
+  const samples = Array.from(data.speed, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at);
+  const { highestSpeed, stoppedMs, rangeStart, rangeEnd, achievement } = tripSampleMetrics(trip, samples);
+  const start = data.soc.get(trip.startedAt);
+  const end = trip.endedAt == null ? null : data.soc.get(trip.endedAt);
+  const estimated = trip.source === 'live' || trip.energyBasis === 'soc';
+  const metrics = [
+    ['average', '平均速度', trip.avgSpeedKmh, 'km/h', 1],
+    ['peak', '最高速度', highestSpeed, 'km/h', 1],
+    ['stopped', '零速时长', stoppedMs == null ? null : stoppedMs / 60_000, '分钟', 1],
+    ['energy', estimated ? '估算耗电' : '行程耗电', trip.energyKwh, 'kWh', 1],
+    ['efficiency', '百公里电耗', trip.efficiency, 'kWh', 1],
+    ['used', '消耗电量', tripSocUsed(start, end), '%', 1],
+    ['startSoc', '起始电量', start, '%', 1],
+    ['endSoc', '结束电量', end, '%', 1],
+    ['points', '轨迹点数', data.route.length, '个', 0],
+    ['startRange', '起始续航', rangeStart, 'km', 0],
+    ['endRange', '结束续航', rangeEnd, 'km', 0],
+    ['achievement', '续航达成率', achievement, '%', 1],
+  ] as const;
+  return metrics.filter(([, , value]) => value != null && Number.isFinite(value));
+}
+
+export type PosterField = 'summary' | 'time' | 'map' | 'addresses' | 'speed' | 'soc' | 'temperature' |
+  ReturnType<typeof posterMetrics>[number][0];
+export type PosterOptions = { fields: ReadonlySet<PosterField>; addresses?: readonly [string, string] };
 
 export function trackCsv(trip: Trip): string {
-  const { route, soc, temperature } = prepare(trip);
+  const { route, soc, temperature } = prepareTrack(trip);
   // Only emit finite numbers, fixed-format ISO timestamps and whitelisted enums.
   // Do not serialize arbitrary object fields, addresses, user labels or account IDs.
   const lines = ['timestamp_utc,timestamp_ms,latitude,longitude,coordinate_system,speed_kmh,soc_percent,battery_temperature_c,gps_distance_km,gap_before'];
@@ -95,11 +124,12 @@ export type TrackMapOptions = {
 };
 export class TrackMapError extends Error {}
 
-export async function trackImage(trip: Trip, map: TrackMapOptions | null = { appleMaps: false, satellite: false, illustrated: false }): Promise<Blob> {
+export async function trackImage(trip: Trip, map: TrackMapOptions | null = { appleMaps: false, satellite: false, illustrated: false },
+  options?: PosterOptions): Promise<Blob> {
   map?.signal?.throwIfAborted();
-  const data = prepare(trip);
+  const data = prepareTrack(trip);
   if (!data.route.length) throw new Error('暂无可导出的轨迹点。');
   const { drawTrackPoster } = await import('./trackPoster.ts');
   map?.signal?.throwIfAborted();
-  return drawTrackPoster(trip, data, map ?? undefined);
+  return drawTrackPoster(trip, data, map ?? undefined, options);
 }

@@ -1,6 +1,6 @@
 import { Want } from '@kit.AbilityKit';
-import { FormExtensionAbility, formInfo, formBindingData, formProvider } from '@kit.FormKit';
-import { widgetData, widgetPrefs } from '../plugins/LeapNative';
+import { FormExtensionAbility, formInfo, formBindingData } from '@kit.FormKit';
+import { refreshWidget, widgetData, widgetPrefs } from '../plugins/LeapNative';
 import { handleWidgetTap } from './WidgetDirect';
 
 export default class WidgetAbility extends FormExtensionAbility {
@@ -11,13 +11,15 @@ export default class WidgetAbility extends FormExtensionAbility {
     if (id) {
       prefs.putSync('widget-' + id, dimension);
       prefs.flush().catch(() => {});
+      if (dimension === 4 && prefs.getSync('map-cache', '')) {
+        setTimeout(() => { this.onUpdateForm(id); }, 100);
+      }
     }
     return widgetData(prefs, dimension, this.context.config.colorMode, this.context.config.fontSizeScale);
   }
   onUpdateForm(formId: string): void {
     const prefs = widgetPrefs(this.context);
-    formProvider.updateForm(formId, widgetData(prefs, prefs.getSync('widget-' + formId, 2) as number,
-      this.context.config.colorMode, this.context.config.fontSizeScale)).catch(() => {});
+    refreshWidget(this.context, prefs, formId).catch(() => {});
   }
   async onFormEvent(formId: string, message: string): Promise<void> {
     await handleWidgetTap(this.context, formId, message);

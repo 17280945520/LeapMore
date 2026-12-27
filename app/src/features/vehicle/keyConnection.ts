@@ -6,14 +6,14 @@ export const keyStages = {
   retrieving: ['正在查找已绑定的车辆', '找不到时会重新扫描附近的车辆。', 13],
   scanning: ['正在查找本车蓝牙', '请将手机靠近车辆。', 14],
   choosing: ['选择本车蓝牙', '请核对设备，信号强度仅供参考。', 64],
-  connecting: ['正在连接车辆蓝牙', '已找到设备，正在等待 iPhone 建立连接。', 19],
+  connecting: ['正在连接车辆蓝牙', '已找到设备，正在等待手机建立连接。', 19],
   discovering: ['正在查找钥匙服务', '蓝牙已连接，正在检查车辆支持的服务。', 14],
   subscribing: ['正在开启车辆回执', '已找到钥匙服务，正在准备接收车辆回复。', 12],
   authenticating: ['正在验证蓝牙钥匙', '已建立通信，正在等待车辆认证。', 16],
   configuring: ['正在同步自动解闭锁设置', '钥匙已认证，正在等待车辆确认设置。', 12],
 } as const;
 export type KeyStage = keyof typeof keyStages;
-export type KeyCandidate = { id: string; name: string; signal?: number; minor?: number };
+export type KeyCandidate = { id: string; name: string; ordinal?: number; signal?: number; minor?: number };
 
 export class KeyConnectionTimeout extends Error {}
 

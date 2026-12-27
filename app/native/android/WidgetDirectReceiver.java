@@ -24,7 +24,8 @@ public final class WidgetDirectReceiver extends BroadcastReceiver {
             JSONObject base = new JSONObject(prefs.getString("snapshot", "{}"));
             if (at > 0 && at == prefs.getLong("direct-result-at", 0)) {
                 JSONObject feedback = new JSONObject(prefs.getString("direct-result", "{}"));
-                return feedback.put("upperScale", base.optDouble("upperScale", 1));
+                return feedback.put("upperScale", base.optDouble("upperScale", 1))
+                    .put("layouts", base.optJSONObject("layouts"));
             }
             return base;
         } catch (Exception e) { return new JSONObject(); }

@@ -307,11 +307,11 @@ test('Harmony saves only a validated private cache file and closes descriptors o
   assert.equal(await invoke(filename + 'zip'), true);
   assert.equal(copies, 4);
   const txt = 'leapmore-archive-20261222-193600.txt';
-  const archive = (name: string, length = bytes.length, id = token) => invoke(name, length, id, 'saveArchive');
-  assert.equal(await archive(model), '档案文件参数无效');
-  assert.equal(await archive('../' + txt), '档案文件参数无效');
-  assert.equal(await archive(txt, 0), '档案文件参数无效');
-  assert.equal(await archive(txt, 123, '../escape'), '档案文件参数无效');
+  const archive = (name: string, length = bytes.length, id = token) => invoke(name, length, id, 'saveTripFile');
+  assert.equal(await archive(model), '导出文件参数无效');
+  assert.equal(await archive('../' + txt), '导出文件参数无效');
+  assert.equal(await archive(txt, 0), '导出文件参数无效');
+  assert.equal(await archive(txt, 123, '../escape'), '导出文件参数无效');
   assert.equal(await archive(txt, bytes.length + 1), '无法保存档案文件');
   for (failure of ['folder', 'picker', 'copy', 'short']) assert.equal(await archive(txt), '无法保存档案文件');
   failure = 'cancel';
@@ -319,4 +319,20 @@ test('Harmony saves only a validated private cache file and closes descriptors o
   failure = '';
   assert.equal(await archive(txt), true);
   assert.equal(copies, 6);
+
+  const png = 'leapmore-track-20261227-013000.png';
+  const beforePng = prompts;
+  bytes = new Uint8Array(524289);
+  assert.equal(await archive('../' + png), '导出文件参数无效');
+  assert.equal(await archive(png, 44), '导出文件参数无效');
+  assert.equal(await archive(png), '无法保存行程长图');
+  assert.equal(prompts, beforePng, 'invalid files must not open the document picker');
+  bytes.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+  failure = 'cancel';
+  assert.equal(await archive(png), false);
+  for (failure of ['folder', 'short-header', 'picker', 'copy', 'short']) assert.equal(await archive(png), '无法保存行程长图');
+  failure = '';
+  assert.equal(await archive(png), true);
+  assert.equal(copies, 8);
+  assert.equal(open.size, 0);
 });

@@ -1,3 +1,4 @@
+import { motionTiming } from '../../ui/iosMotion';
 import { useEffect, useRef } from 'react';
 
 export function useCardReorder<Card extends string>(editing: boolean, move: (from: Card, to: Card) => void) {
@@ -28,7 +29,7 @@ export function useCardReorder<Card extends string>(editing: boolean, move: (fro
       const animation = card.animate([
         { transformOrigin: origin, transform: 'translate3d(' + x + 'px,' + y + 'px,0) rotate(' + (release?.tilt ?? 0) + 'deg)' },
         { transformOrigin: origin, transform: 'translate3d(0,0,0)' }
-      ], { duration: release ? 330 : 220, easing: release ? 'cubic-bezier(.2,1.28,.35,1)' : 'cubic-bezier(.2,.8,.24,1)' });
+      ], release ? motionTiming('reorder', 330, 'cubic-bezier(.2,1.28,.35,1)') : motionTiming('fade', 220, 'cubic-bezier(.2,.8,.24,1)'));
       animations.set(card, animation);
       animation.onfinish = () => { if (animations.get(card) === animation) animations.delete(card); };
     }

@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { pageNavigationEvent } from './pageNavigation';
 import { capturePage } from './pageSnapshot';
+import { iosSwipeTiming, motionTiming } from './iosMotion';
 import './pageTransition.css';
 
 const protectedControls = 'input, select, textarea, dialog, [role="slider"], [contenteditable], [data-no-swipe-back], .amap-view, .sample-timeline, .energy-plot, .model-orbit, .paint-picker, .wrap-editor, .trip-metrics-handle';
@@ -17,7 +18,7 @@ export function visibleBackLink(root: ParentNode = document) {
   return links.length === 1 ? links[0] : undefined;
 }
 
-type Snapshot = ReturnType<typeof capturePage> & { from: string; to: string; scope: string; back: boolean };
+type Snapshot = ReturnType<typeof capturePage> & { from: string; to: string; scope: string; back: boolean; settled?: boolean };
 type TouchOrigin = { id: number; x: number; y: number };
 type Drag = {
   touch?: TouchOrigin; dx: number; width: number; active: boolean; link: HTMLAnchorElement; href: string;
@@ -25,6 +26,7 @@ type Drag = {
 };
 const translate = (x: number) => `translateX(${x}px)`;
 const stackLimit = 4;
+const dimOpacity = (progress: number) => .08 * (1 - progress);
 
 export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<HTMLDivElement>, route: string, scope: string, enabled: boolean) {
   const stack = useRef<Snapshot[]>([]);
@@ -34,7 +36,8 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
     const root = screen.current, front = view.current;
     const here = '#' + route;
     const platform = Capacitor.getPlatform();
-    const android = platform === 'android', native = platform === 'ios' || android;
+    const ios = platform === 'ios';
+    const android = platform === 'android' || platform === 'openharmony', native = platform === 'ios' || android;
     const parallax = android ? .09 : .30;
     const index = window.history.state?.idx;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -42,6 +45,8 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
     const arrival = pending.current?.to === here && pending.current.scope === scope ? pending.current : undefined;
     pending.current = undefined;
     const layers = stack.current;
+    const previous = layers.at(-1);
+    const returning = ios && previous?.scope === scope && previous.from === here ? previous : undefined;
     if (!enabled || layers.at(-1)?.scope !== scope) layers.length = 0;
     if (enabled && arrival && !arrival.back) {
       layers.push(arrival);
@@ -52,6 +57,9 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
     let drag: Drag | undefined;
     let settling = false;
     let preview: HTMLElement | undefined;
+    let underlay: HTMLElement | undefined;
+    let shade: HTMLElement | undefined;
+    let paintFrame = 0;
     let automatic = false;
     let tracking = false;
     let animations: Animation[] = [];
@@ -68,52 +76,106 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
       }
       animations = [];
       window.clearTimeout(resetTimer);
+      cancelAnimationFrame(paintFrame);
+      underlay?.remove();
+      underlay = undefined;
+      shade?.remove();
+      shade = undefined;
       if (preview) {
         preview.remove();
+        preview.classList.remove('page-handoff');
         preview.style.removeProperty('transform');
         preview = undefined;
       }
       if (tracking) front.style.removeProperty('transform');
       tracking = false;
-      root.classList.remove('swipe-back-previewing', 'page-entering');
+      root.classList.remove('swipe-back-previewing', 'page-entering', 'page-staging');
     }
 
-    function mount(saved: Snapshot) {
-      preview = saved.page;
-      root.append(preview);
-      preview.querySelector<HTMLElement>('.app-view')?.scrollTo(0, saved.scrollTop);
-      return preview;
+    function attach(saved: Snapshot) {
+      root.append(saved.page);
+      saved.page.querySelector<HTMLElement>('.app-view')?.scrollTo(0, saved.scrollTop);
+      for (const { name, left, top } of saved.scrolls)
+        saved.page.querySelector<HTMLElement>(`[data-snapshot-scroll="${name}"]`)?.scrollTo(left, top);
+      return saved.page;
+    }
+
+    function dim(aboveView: boolean) {
+      if (!shade) {
+        shade = document.createElement('div');
+        shade.className = 'page-dim';
+        shade.style.zIndex = aboveView ? '39' : '0';
+        root.append(shade);
+      }
+      return shade;
+    }
+
+    function afterPaint(action: () => void) {
+      paintFrame = requestAnimationFrame(() => { paintFrame = requestAnimationFrame(action); });
     }
 
     // Progress 0 shows the child, 1 shows its parent. Both layers travel on the same clock.
-    function transition(child: HTMLElement, parent: HTMLElement, width: number, from: number, to: number, done: () => void) {
+    function transition(child: HTMLElement, parent: HTMLElement, width: number, from: number, to: number, done: () => void, speed = 0) {
       const fade = automatic && android;
       const childFrame = (p: number) => ({ transform: translate(width * p * (fade ? .16 : 1)), opacity: fade ? 1 - p : 1 });
       const parentFrame = (p: number) => ({ transform: translate(width * (p - 1) * parallax) });
-      const duration = automatic ? (android ? 230 : 340) : 115 + 135 * Math.abs(to - from);
-      const timing: KeyframeAnimationOptions = {
-        duration, easing: automatic ? 'cubic-bezier(.22,.72,.22,1)' : 'cubic-bezier(.22,.8,.3,1)', fill: 'both',
-      };
+      const remaining = Math.abs(to - from);
+      const travel = automatic ? motionTiming('page', android ? 230 : 340, 'cubic-bezier(.22,.72,.22,1)')
+        : ios ? iosSwipeTiming(width * remaining, width, speed)
+        : { duration: 115 + 135 * remaining, easing: 'cubic-bezier(.22,.8,.3,1)' };
+      const timing: KeyframeAnimationOptions = { ...travel, fill: 'both' };
       const main = child.animate([childFrame(from), childFrame(to)], timing);
       animations = [main, parent.animate([parentFrame(from), parentFrame(to)], timing)];
+      if (ios) animations.push(dim(child !== front).animate([{ opacity: dimOpacity(from) }, { opacity: dimOpacity(to) }], timing));
       main.onfinish = done;
     }
 
-    if (native && arrival && (arrival.back || enabled) && !reduced.matches && !modalOpen()) {
+    if (native && arrival && (arrival.back || enabled) && !document.documentElement.dataset.androidPage && !reduced.matches && !modalOpen()) {
       automatic = true;
-      const page = mount(arrival);
-      if (arrival.back) {
+      const page = preview = attach(arrival);
+      if (arrival.settled) {
+        // The gesture already travelled the whole distance. Keep its opaque
+        // last frame through the router commit and the first live WebKit paint.
+        page.classList.add('page-handoff');
+        afterPaint(reset);
+      } else if (arrival.back) {
         page.classList.add('page-leaving');
-        transition(page, front, front.clientWidth, 0, 1, reset);
+        // While the home renderer resumes behind the departing page, slide
+        // the same car and system bar the user saw on the way in.
+        if (returning?.page.querySelector('.model-preview, canvas.imported-model, .ios-bar-preview')) {
+          underlay = attach(returning);
+          underlay.classList.add('page-handoff');
+        }
+        const leave = () => transition(page, underlay ?? front, front.clientWidth, 0, 1, () => {
+          if (!underlay) { reset(); return; }
+          // Let the native bar resume while its stand-in still covers the tab.
+          page.remove();
+          afterPaint(reset);
+        });
+        // Pay the cost of restoring the parent before starting the clock.
+        if (ios) afterPaint(leave);
+        else leave();
       } else {
-        root.classList.add('page-entering');
-        transition(front, page, front.clientWidth, 1, 0, reset);
+        const enter = () => {
+          root.classList.remove('page-staging');
+          root.classList.add('page-entering');
+          transition(front, page, front.clientWidth, 1, 0, reset);
+        };
+        if (ios) {
+          // WebKit skips the scroll tiles of a page first painted completely
+          // offscreen. Paint it in place under the old page before sliding it.
+          root.classList.add('page-staging');
+          afterPaint(enter);
+        } else enter();
       }
     }
 
     function prepare(to: string, back: boolean) {
       if (to === here || !to.startsWith('#/') || reduced.matches || settling || modalOpen() || (back && !native)) return;
       if (automatic || drag) reset();
+      // The WebView captures the outgoing child on Back. Only the parent
+      // snapshot from a forward navigation is useful for a future live drag.
+      if (back && android && typeof document.startViewTransition === 'function') return;
       // Clones are inert, so previews never start another model, map or data request.
       pending.current = { ...capturePage(root, front, 'swipe-back-snapshot'), from: here, to, scope, back };
       window.clearTimeout(pendingTimer);
@@ -138,7 +200,7 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
 
     function begin(touch?: TouchOrigin) {
       if (drag || settling) return;
-      if (automatic) reset();
+      if (automatic && !touch) reset();
       const link = visibleBackLink(root);
       const href = link?.getAttribute('href');
       if (link && href) drag = { touch, dx: 0, width: front.clientWidth, active: false, link, href, peak: 0, speed: 0, movedAt: performance.now() };
@@ -154,7 +216,7 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
       const leftEdge = point.clientX - bounds.left < 32;
       if ((leftEdge && platform !== 'ios') || bounds.right - point.clientX < 32) return;
       let target = event.target;
-      if (automatic) {
+      if (automatic && !root.classList.contains('page-staging')) {
         // Hit-test the settled page, not a control passing under the finger during the transition.
         reset();
         target = document.elementFromPoint(point.clientX, point.clientY);
@@ -170,10 +232,13 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
     function update(gesture: Drag, dx: number) {
       if (!gesture.active) {
         if (!canReturn(gesture)) { reset(); return; }
+        // A tap during first paint must not uncover an empty viewport. A
+        // deliberate horizontal swipe can still take over immediately.
+        if (automatic) { reset(); drag = gesture; }
         gesture.active = true;
         const saved = layers.at(-1);
         if (!reduced.matches && saved?.from === gesture.href) {
-          mount(saved);
+          preview = attach(saved);
         }
         if (!reduced.matches) root.classList.add('swipe-back-previewing');
       }
@@ -188,7 +253,10 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
       if (reduced.matches) return;
       tracking = true;
       front.style.transform = translate(preview ? distance : Math.min(distance * .27, 56));
-      if (preview) preview.style.transform = translate((distance - gesture.width) * parallax);
+      if (preview) {
+        preview.style.transform = translate((distance - gesture.width) * parallax);
+        if (ios) dim(false).style.opacity = String(dimOpacity(distance / gesture.width));
+      }
     }
 
     function move(event: TouchEvent) {
@@ -200,34 +268,40 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
       const dx = point.clientX - origin.x, dy = Math.abs(point.clientY - origin.y);
       if (!gesture.active) {
         if (Math.max(Math.abs(dx), dy) < 12) return;
-        if (dx < dy * 1.5 || dx < 12 || !event.cancelable || !canReturn(gesture)) { reset(); return; }
+        if (dx < dy * 1.5 || dx < 12 || !event.cancelable || !canReturn(gesture)) { drag = undefined; return; }
       }
       if (event.cancelable) event.preventDefault();
       update(gesture, dx);
     }
 
-    function complete(ended: Drag, shouldReturn: boolean) {
+    function complete(ended: Drag, shouldReturn: boolean, releaseSpeed?: number) {
       drag = undefined;
       const commit = shouldReturn && canReturn(ended);
       if (!preview) { reset(); if (commit) ended.link.click(); return; }
       settling = true;
+      const speed = releaseSpeed ?? (performance.now() - ended.movedAt < 100 ? ended.speed : 0);
       transition(front, preview, ended.width, ended.dx / ended.width, commit ? 1 : 0, () => {
         if (!commit || !canReturn(ended)) { reset(); return; }
-        resetTimer = window.setTimeout(reset, 500);
+        const saved = layers.at(-1);
+        if (ios && saved && saved.page === preview && saved.from === ended.href) {
+          pending.current = { ...saved, to: ended.href, back: true, settled: true };
+        }
+        resetTimer = window.setTimeout(() => { pending.current = undefined; reset(); }, 500);
         ended.link.click();
-      });
+      }, commit ? speed : -speed);
     }
 
     function finish(event: TouchEvent) {
       const ended = drag, origin = ended?.touch;
       if (!ended || !origin) return;
+      if (!ended.active) { drag = undefined; return; }
       const point = Array.from(event.changedTouches).find(touch => touch.identifier === origin.id);
       const dx = point ? point.clientX - origin.x : 0;
-      if (ended.active && point && event.type === 'touchend') update(ended, dx);
+      if (point && event.type === 'touchend') update(ended, dx);
       const speed = performance.now() - ended.movedAt < 100 ? ended.speed : 0;
       const reversing = speed < -.18 && ended.peak - dx >= 6;
       const farEnough = dx >= Math.min(112, ended.width * .28) || (dx >= 76 && speed > .65);
-      complete(ended, event.type === 'touchend' && !!point && ended.active
+      complete(ended, event.type === 'touchend' && !!point
         && !reversing && farEnough && dx >= Math.abs(point.clientY - origin.y) * 1.5);
     }
 
@@ -252,7 +326,9 @@ export function useSwipeBack(screen: RefObject<HTMLDivElement>, view: RefObject<
         if (event.edgePhase === 'moved') update(drag, event.distance);
         if (event.edgePhase === 'committed' || event.edgePhase === 'cancelled') {
           if (event.edgePhase === 'committed') update(drag, event.distance);
-          complete(drag, event.edgePhase === 'committed');
+          const speed = 'velocity' in event && typeof event.velocity === 'number' && Number.isFinite(event.velocity)
+            ? event.velocity : undefined;
+          complete(drag, event.edgePhase === 'committed', speed);
         }
       }
     }

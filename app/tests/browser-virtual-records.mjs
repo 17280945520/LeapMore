@@ -27,12 +27,15 @@ try {
       responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(fixture).toString('base64') });
   });
   await b.send('Fetch.enable', { patterns: [{ urlPattern: '*/src/data/demo.ts*', requestStage: 'Response' }] });
-  await b.navigate(app);
-  await until('!!document.querySelector(".app-view")');
-  await b.run(`localStorage.setItem('leapmore.mode', '"demo"'); localStorage.setItem('leapmore.activeVehicle', '"demo-c10"');
-    localStorage.setItem('leapmore.recordPeriod', '"month"');
-    localStorage.setItem('leapmore.recordListViews', JSON.stringify({trips:'thumbnail',charges:'simple'}))`);
-  await b.reload();
+  // Seed the demo before session restoration so the welcome redirect cannot race the first list.
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if (window === window.top && location.origin === ${JSON.stringify(new URL(app).origin)}) {
+      localStorage.setItem('leapmore.mode', '"demo"');
+      localStorage.setItem('leapmore.activeVehicle', '"demo-c10"');
+      localStorage.setItem('leapmore.recordPeriod', '"month"');
+      localStorage.setItem('leapmore.recordListViews', JSON.stringify({trips:'thumbnail',charges:'simple'}));
+    }` });
+  await b.navigate(app + '#/records?tab=trips');
   for (const tab of ['trips', 'charges']) {
     await b.run(`location.hash = '/records?tab=${tab}'`);
     await until(`!!document.querySelector('.record-block a[href*="/${tab}/"][href$="-large-0"]')`);

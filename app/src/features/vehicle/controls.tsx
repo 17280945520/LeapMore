@@ -503,38 +503,29 @@ export function ControlsProvider({ children }: { children: ReactNode }) {
   </Controls.Provider>;
 }
 
-function QuickButton({ icon, label, title, status, active, onClick, disabled, expanded, detail }: {
-  icon: IconName; label: string; title: string; status: string; active: boolean; onClick: (button: HTMLButtonElement) => void; disabled?: boolean; expanded?: boolean; detail?: string;
+function QuickButton({ icon, label, title, status, active, onClick, disabled, expanded }: {
+  icon: IconName; label: string; title: string; status: string; active: boolean; onClick: (button: HTMLButtonElement) => void; disabled?: boolean; expanded?: boolean;
 }) {
-  if (detail) return <button type="button" aria-label={title} aria-description={status} data-open={active || undefined}
-    disabled={disabled} aria-expanded={expanded} onClick={e => onClick(e.currentTarget)}>
-    <Icon name={icon} size={23} /><span>{label}</span><small>{detail}</small>
-  </button>;
   return <div className="act" data-open={active || undefined}><button className="circ" aria-label={title} aria-description={status}
     title={status} disabled={disabled} aria-expanded={expanded} onClick={e => onClick(e.currentTarget)}><Icon name={icon} size={25} /></button><span className="act-label">{label}</span></div>;
 }
 
-export function VehicleShortcuts({ compact = false, visible = true }: { compact?: boolean; visible?: boolean }) {
+export function VehicleShortcuts({ visible = true }: { visible?: boolean }) {
   const { cabin, vehicleId } = useModelContext();
   const c = useVehicleControls();
   const [anchor, setAnchor] = useState<HTMLButtonElement>();
   useEffect(() => { if (!visible || !c.canChooseWindowMode) setAnchor(undefined); }, [visible, c.canChooseWindowMode]);
   useEffect(() => setAnchor(undefined), [vehicleId]);
-  const state = (open: boolean | null) => open === null ? '状态未知' : open ? '已打开' : '已关闭';
   return <>
-    <div className={compact ? 'control-shortcuts' : 'hero-actions'}>
-      {cabin.action(110) && <QuickButton icon={c.locked === false ? 'doorLock' : 'doorUnlock'} label={compact ? '车门' : c.locked === false ? '上锁' : '解锁'} title={c.lockTitle}
-        detail={compact ? c.locked === null ? '状态未知' : c.locked ? '已上锁' : '未上锁' : undefined}
+    <div className="hero-actions">
+      {cabin.action(110) && <QuickButton icon={c.locked === false ? 'doorLock' : 'doorUnlock'} label={c.locked === false ? '上锁' : '解锁'} title={c.lockTitle}
         status={c.locked === null ? '车门锁状态未知' : c.locked ? '车门已锁' : '车门未锁'} active={c.locked === false} onClick={c.lock} disabled={!!c.reason('lock')} />}
       {cabin.action(130) && <QuickButton icon={c.trunk ? 'tailgateOpen' : 'tailgate'} label="后备箱" title={c.trunkTitle}
-        detail={compact ? state(c.trunk) : undefined}
         status={c.trunk === null ? '后备箱状态未知' : c.trunk ? '后备箱未关' : '后备箱已关'} active={c.trunk === true} onClick={c.toggleTrunk} disabled={!!c.reason('trunk')} />}
       {cabin.action(230) && <QuickButton icon={c.window.icon} label="车窗" title="车窗" status={c.window.status} active={c.windowOpen}
-        detail={compact ? c.window.status === '全关' ? '已关闭' : c.window.status.replace('车窗', '') : undefined}
         expanded={c.canChooseWindowMode ? !!anchor : undefined} onClick={button => c.canChooseWindowMode ? setAnchor(button) : c.setWindow(c.windowOpen ? 'closed' : 'vent')}
         disabled={!c.canToggleWindow} />}
       {cabin.action(240) && <QuickButton icon={c.shadeOpen ? 'roofShadeOpen' : 'roofShade'} label="遮阳帘" title="遮阳帘"
-        detail={compact ? state(c.shadeOpen) : undefined}
         status={c.shadeOpen === null ? '遮阳帘状态未知' : c.shadeOpen ? '遮阳帘未关' : '遮阳帘已关'} active={c.shadeOpen === true} onClick={c.shade} disabled={!!c.reason('shade')} />}
     </div>
     {visible && anchor && c.canChooseWindowMode &&

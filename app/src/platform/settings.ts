@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 
 export type AppIcon = 'simple' | 'original';
@@ -26,6 +26,9 @@ export interface AndroidBackgroundCheck {
 
 type CachedExport = { name: string; token: string; bytes: number };
 export const nativeSettings = registerPlugin<{
+  addListener(name: 'backButton', listener: (event: { canGoBack: boolean }) => void): Promise<PluginListenerHandle>;
+  addListener(name: 'appStateChange', listener: (event: { isActive: boolean }) => void): Promise<PluginListenerHandle>;
+  setBackState(options: { handled: boolean }): Promise<void>;
   getAppIcon(): Promise<{ icon: AppIcon; canChange: boolean }>;
   setAppIcon(options: { icon: AppIcon }): Promise<void>;
   setEdgeBackEnabled(options: { enabled: boolean }): Promise<void>;
@@ -64,7 +67,10 @@ export async function saveTripImage(name: string, png: Blob, signal?: AbortSigna
   const header = new Uint8Array(await png.slice(0, pngHeader.length).arrayBuffer());
   signal?.throwIfAborted();
   if (!pngHeader.every((v, i) => header[i] === v)) throw new Error('行程图片格式无效');
-  if (nativeTripExport()) return saveCachedFile('saveTripFile', name, png, signal);
+  if (Capacitor.getPlatform() === 'openharmony' && !harmonyArchiveCache()) {
+    throw new Error('当前安装包不支持保存行程长图，请升级鸿蒙版后重试。');
+  }
+  if (nativeTripExport() || Capacitor.getPlatform() === 'openharmony') return saveCachedFile('saveTripFile', name, png, signal);
   return download(name, png);
 }
 
@@ -147,16 +153,23 @@ export async function saveArchiveFile(name: string, file: Blob, signal: AbortSig
   return download(name, file);
 }
 
+function nativeMethod(plugin: string, method: string) {
+  type Header = { name: string; methods: { name: string }[] };
+  const headers = (Capacitor as typeof Capacitor & { PluginHeaders?: Header[] }).PluginHeaders;
+  return !!headers?.find(h => h.name === plugin)?.methods.some(m => m.name === method);
+}
+
+// On older shells addListener can return an unresolved proxy when the
+// native method is absent. Keep their system WebView navigation intact.
+export const harmonyNavigation = () => Capacitor.getPlatform() === 'openharmony' &&
+  nativeMethod('LeapSettings', 'setBackState') && nativeMethod('LeapSettings', 'addListener');
+
 function harmonyArchiveCache() {
   // Capacitor's JS proxy exposes a callable for every property, even missing
   // methods. Check the native registration before opening any picker. A user
   // cancellation or a failed copy must never result in a second prompt.
-  type Header = { name: string; methods: { name: string }[] };
-  const headers = (Capacitor as typeof Capacitor & { PluginHeaders?: Header[] }).PluginHeaders;
-  const has = (plugin: string, method: string) =>
-    headers?.find(h => h.name === plugin)?.methods.some(m => m.name === method);
-  return has('LeapSettings', 'saveTripFile') &&
-    ['writeFile', 'appendFile', 'deleteFile'].every(method => has('Filesystem', method));
+  return nativeMethod('LeapSettings', 'saveTripFile') &&
+    ['writeFile', 'appendFile', 'deleteFile'].every(method => nativeMethod('Filesystem', method));
 }
 
 export async function saveTextFile(name: string, text: string, signal?: AbortSignal) {

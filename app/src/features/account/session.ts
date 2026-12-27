@@ -110,7 +110,7 @@ export function cloudClient(session: LiveVehicles) {
 }
 
 export async function requestBluetoothKey(session: LiveVehicles, vehicleId: string, vin: string, signal: AbortSignal,
-  platform: 'android' | 'ios', remember: (vehicles: Vehicle[]) => Promise<void>) {
+  platform: 'android' | 'ios' | 'openharmony', remember: (vehicles: Vehicle[]) => Promise<void>) {
   const sync = (current: LiveVehicles) => cloudClient(current).getBluetoothKey(vehicleId, vin, signal, platform, remember);
   try { return await sync(session); }
   catch (error) {

@@ -36,6 +36,8 @@ export async function browser(url, width=320, height=700, cdp=defaultCdp) {
    const original = window.fetch.bind(window);
    window.fetch = (input, options) => {
      const url = new URL(input instanceof Request ? input.url : input, location.href);
+     if (url.hostname === 'leapmore.mirato66.cloud' && url.pathname === '/downloads/latest.json')
+       return Promise.resolve(Response.json({}, { status: 404 }));
      return ['api.github.com', 'api.gitcode.com'].includes(url.hostname) && url.pathname.endsWith('/releases')
        ? Promise.resolve(Response.json([])) : original(input, options);
    };

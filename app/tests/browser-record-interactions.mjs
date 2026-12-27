@@ -529,6 +529,8 @@ try {
     return aligned;
   })()`), '地址折行后，两端圆点仍与虚线对齐');
   assert.equal(await b.run("!!document.querySelector('.trip-map-handle, .trip-metrics-extra')"), false);
+  assert.equal(await b.run("document.querySelector('.recent-trip-more').open"), false);
+  await b.click('.recent-trip-more summary');
   const readings = await b.run("[...document.querySelectorAll('.trip-metrics-row')].filter(row => row.checkVisibility()).map(row => row.textContent)");
   assert.equal(readings.length, 3);
   assert.match(readings[0], /起始表显续航.*结束表显续航.*续航达成率/);
@@ -541,6 +543,20 @@ try {
   await route('/trips/demo-trip-1');
   await checkDetailMapControls();
   assert.equal(await b.run("document.querySelector('.trip-metrics-handle').getAttribute('aria-expanded')"),'false');
+  const detailLabels = () => b.run('[...document.querySelectorAll(".record-face:not([hidden]) .trip-info dt")].map(dt => dt.textContent)');
+  assert.deepEqual(await detailLabels(), ['本程耗电', '百公里电耗', '平均车速']);
+  const grip = await b.run(`(() => {
+    const r = document.querySelector('.trip-metrics-handle').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + 12 };
+  })()`);
+  await swipe(grip, { ...grip, y: grip.y - 100 });
+  await wait(300);
+  assert.deepEqual(await detailLabels(), ['里程', '耗时', '耗电', '百公里电耗', '平均速度', '消耗电量',
+    '起始表显续航', '结束表显续航', '续航达成率', '最高速度', '零速时长', '起始电量', '结束电量', '轨迹点']);
+  await checkDetailMapControls();
+  await b.click('.trip-metrics-handle');
+  await wait(300);
+  assert.equal((await detailLabels()).length, 3);
   assert.equal(await b.run("getComputedStyle(document.querySelector('.amap-trip .amap-attrib')).opacity"),'0.9');
   assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
   await b.click('.record-face-switch');
@@ -556,8 +572,15 @@ try {
   assert.ok(await b.run(`Number(document.querySelector('.sample-timeline').getAttribute('aria-valuenow')) > 1`), 'The chart still receives its horizontal drag');
   for (const path of ['/records?tab=charges','/charges/demo-charge-0']) {
     await route(path);
-    if (path.startsWith('/charges/')) await checkDetailMapControls();
-    else assert.ok(await b.run("!document.querySelector('.trip-map-handle') && document.querySelector('.charge-breakdown')?.checkVisibility()"));
+    if (path.startsWith('/charges/')) {
+      await checkDetailMapControls();
+      assert.deepEqual(await detailLabels(), ['电量变化', '预估电费', '平均功率']);
+      assert.ok(await b.run('document.querySelector(".charge-summary-place .charge-place-value")?.checkVisibility()'));
+      await b.click('.trip-metrics-handle');
+      await wait(300);
+      assert.deepEqual(await detailLabels(), ['充入电量', '充电时长', '预估电费', '开始电量', '结束电量', '充电类型',
+        '估算取电', '设定充电效率', '平均电价', '平均采样功率', '最大功率', '电池最低温']);
+    } else assert.ok(await b.run("!document.querySelector('.trip-map-handle') && document.querySelector('.charge-breakdown')?.checkVisibility()"));
     assert.ok(await b.run("document.querySelector('.charge-info').firstElementChild.matches('dl') && !document.querySelector('.charge-info .pill')"));
     assert.ok(await b.run(`(() => {
       const map = document.querySelector('.record-detail-content .amap-record');
@@ -581,7 +604,8 @@ try {
   await b.run("[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='演示情景').click()");
   await b.click('[aria-label=模拟行驶]');
   await route('/records');
-  assert.match(await b.run("document.querySelector('.record-meta-status').textContent"),/正在记录行程/);
+  assert.equal(await b.run("document.querySelector('.trip-progress-header .record-meta-status').textContent"),'记录中');
+  assert.deepEqual(await b.run("[...document.querySelectorAll('.trip-readings dt')].map(e => e.textContent)"), ['已行驶','已用时','实时车速']);
   assert.match(await b.run("document.querySelector('.record-detail-content').textContent"),/实时车速48 km\/h/);
   await route('/mine');
   await b.run("[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='演示情景').click()");
@@ -623,6 +647,29 @@ try {
     return links.length === parseInt(month.querySelector('button > span').textContent) &&
       links.every(link => link.checkVisibility() && link.querySelector('.charge-thumbnail')) && !!month.querySelector('.record-day summary');
   })()`), 'The selected month exposes thumbnails for all charge records after expanding its days');
+  for (const view of ['缩略图', '卡片']) {
+    if (view === '卡片') { await b.click('.record-view-toggle'); await b.click('[aria-label=卡片]'); }
+    await until('!!document.querySelector(".trip-row .charge-place-value bdi")');
+    assert.ok(await b.run(`(() => {
+      const row = document.querySelector('.trip-row');
+      if (row.querySelector('.record-source') || !/^(快充|慢充)$/.test(row.querySelector('.trip-time .charge-kind')?.innerText)
+        || !/[0-9]+ 分钟/.test(row.querySelector('.record-caption').innerText)) return false;
+      if (row.classList.contains('trip-card') !== !!row.querySelector('.record-caption .charge-estimate')) return false;
+      // Measure actual clipping, including the closing punctuation of a station name.
+      const value = row.querySelector('.charge-place-value'), text = value.querySelector('bdi').firstChild;
+      const original = text.data, range = document.createRange();
+      try {
+        text.data = '上海市浦东新区花木街道锦绣路1001号世纪公园充电站（东门 B2）';
+        const box = value.getBoundingClientRect();
+        range.setStart(text, 0); range.setEnd(text, 1);
+        const first = range.getBoundingClientRect();
+        range.setStart(text, text.length - 1); range.setEnd(text, text.length);
+        const last = range.getBoundingClientRect();
+        return first.right < box.left && last.left > box.left && last.right <= box.right + 1;
+      } finally { text.data = original; }
+    })()`), view + '从开头省略并保留充电地点尾部');
+  }
+  await b.click('.record-view-toggle'); await b.click('[aria-label=缩略图]');
   await period('充电','全部');
   await wait(100);
   assert.match(await b.run("document.querySelector('.record-summary-top > :nth-child(2) .record-reading').textContent"), /^5 次/);
@@ -805,6 +852,8 @@ try {
   assert.deepEqual(await recordView(), tripsBefore);
 
   await route('/charges/demo-charge-0');
+  await until('!!document.querySelector(".trip-metrics-handle[aria-expanded=false]")');
+  await b.click('.trip-metrics-handle');
   await until('!!document.querySelector(".charge-info [aria-label=修改本次电价]:enabled")');
   assert.equal(await b.run('document.querySelector(".record-stack").dataset.active'), 'data');
   await until('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")');
@@ -816,8 +865,10 @@ try {
   await until('!document.querySelector("dialog[open]")');
   await expectRoute('/charges/demo-charge-0');
   assert.ok(await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")'));
-  await b.run('document.querySelector(".app-view").scrollTop = 170');
-  const chargeTop = await b.run('document.querySelector(".app-view").scrollTop');
+  // The map stays fixed. The data panel owns scrolling on a short screen.
+  assert.equal(await b.run('!!document.querySelector(".record-detail-title .src-badge")'), false);
+  await b.run('document.querySelector(".trip-map-body").scrollTop = 170');
+  const chargeTop = await b.run('document.querySelector(".trip-map-body").scrollTop');
   assert.ok(chargeTop > 0);
   for (const title of ['修改本次电费', '修改本次电价']) {
     await b.click('.charge-info [aria-label=' + title + ']');
@@ -826,7 +877,7 @@ try {
     await b.click('dialog[open] [aria-label=关闭]');
     await until('!document.querySelector("dialog[open]")');
     await expectRoute('/charges/demo-charge-0');
-    assert.equal(await b.run('document.querySelector(".app-view").scrollTop'), chargeTop);
+    assert.equal(await b.run('document.querySelector(".trip-map-body").scrollTop'), chargeTop);
     assert.ok(await b.run('!!document.querySelector(".trip-metrics-handle[aria-expanded=true]")'));
   }
 
@@ -845,9 +896,16 @@ try {
   await until('dataMotionLog.some(([card, ms]) => card === "summary" && ms === 360)');
   await period('行程', '全部');
   await until('document.querySelector(".record-range-toggle")?.ariaLabel === "行程时间范围，全部"');
-  await b.run('window.dataMotionLog = []');
-  await b.click('.record-tabs button:last-child');
-  await until('dataMotionLog.some(([card, ms]) => card === "summary" && ms === 360)');
+  await until('!document.querySelector(".record-summary-top :is([data-motion-wait],.dm-rolls)")');
+  for (const index of [1, 0, 1]) {
+    await b.run('window.dataMotionLog = []');
+    await b.click('#record-tab-' + index);
+    await until(`document.querySelector('#record-tab-${index}')?.ariaSelected === 'true'`);
+    assert.match(await b.run('document.querySelector(".record-summary-top .record-reading").textContent'), index ? /kWh/ : /km/);
+    await wait(120);
+    assert.equal(await b.run('dataMotionLog.some(([card]) => card === "summary")'), false,
+      'Switching between trip and charge units should never roll the old digits into the new summary');
+  }
   await b.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await b.run('window.dataMotionLog = []');
   await b.click('[aria-label="刷新记录"]');

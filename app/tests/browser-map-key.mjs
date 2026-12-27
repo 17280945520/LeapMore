@@ -11,6 +11,34 @@ const goodKey = '1'.repeat(32), invalidKey = '2'.repeat(32);
 const requests = [];
 const mockPixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/t7cAAAAASUVORK5CYII=';
 const mockErrors = [];
+let holdImages;
+let failTiles = false;
+async function openSlowTrip(selector) {
+  let release;
+  holdImages = new Promise(resolve => { release = resolve; });
+  try {
+    await route('/trips/demo-trip-0');
+    await until('!!document.querySelector(' + JSON.stringify(selector) + ')');
+    await wait(900);
+    assert.ok(await tab.run('!!document.querySelector(".amap-trip[aria-busy=true] .trip-map-cover:not([data-revealing])")'));
+    assert.equal(await tab.run('!!document.querySelector(".amap-route, .amap-speed-legend")'), false);
+  } finally {
+    holdImages = undefined;
+    release();
+  }
+  // The animation clock is frozen. Finishing the map must start the route
+  // at zero progress, even if the network took longer than the entire intro.
+  await until('!!document.querySelector(".trip-map-cover[data-revealing]")');
+  assert.equal(await tab.run('!!document.querySelector(".amap-route")'), false);
+  const delays = await tab.run(`(() => {
+    const animations = document.querySelector('.trip-map-cover').getAnimations({ subtree: true });
+    const delays = [...new Set(animations.map(a => a.effect.getTiming().delay))];
+    animations.forEach(a => a.finish());
+    return delays;
+  })()`);
+  assert.ok(delays.length > 1);
+  await until('!!document.querySelector(".amap-route-trace")');
+}
 
 // Exercise the same Capacitor bridge shape on each platform, without storing a real key.
 function nativeMapFixture() {
@@ -30,6 +58,8 @@ function nativeMapFixture() {
     nativePromise: async (plugin, method, opts) => {
       if (plugin === 'LeapVault' && method === 'get' && opts.key === 'amap-key') return { value: JSON.stringify('1'.repeat(32)) };
       if (plugin === 'LeapMap' && method === 'snapshot') {
+        if (window.pauseMapKit) await new Promise(resolve => { window.finishMapKit = resolve; });
+        if (window.failMapKit) throw Error('Offline');
         // Force an asymmetric mapRect adjustment and actual snapshot size.
         const frame = { width: opts.width + 12, height: opts.height + 6, factorX: 1.04, factorY: .97 };
         window.nativeMapCalls.push({ ...opts, ...frame });
@@ -68,6 +98,7 @@ async function expectAligned(apple = false) {
   // A zoom can discard the old frame before the replacement has decoded.
   await until(apple ? '!!document.querySelector(".amap-trip .apple-map-image")?.naturalWidth' :
     `!!document.querySelector('.amap-trip .amap-key-image[style*="visibility: visible"]')?.naturalWidth`);
+  await until('!!document.querySelector(".amap-trip .amap-route")');
   const errors = await tab.run(`(() => {
     const view = document.querySelector('.amap-trip');
     const image = view.querySelector(${apple} ? '.apple-map-image' : '.amap-key-image[style*="visibility: visible"]');
@@ -112,9 +143,45 @@ async function checkMapSizes(apple) {
   await expectAligned(apple);
 }
 
+async function checkRecordMaps() {
+  await route('/records');
+  await until('!!document.querySelector(".record-view-toggle")');
+  for (const view of ['缩略图', '卡片']) {
+    await tab.click('.record-view-toggle');
+    await tab.click('.record-view [aria-label="' + view + '"]');
+    await until('!!document.querySelector(".trip-thumbnail .apple-map-image")?.naturalWidth');
+    assert.ok(await tab.run(`(() => {
+      const route = document.querySelector('.trip-thumbnail-route');
+      const path = route.querySelector('path');
+      const ends = [path.getPointAtLength(0), path.getPointAtLength(path.getTotalLength())];
+      const credit = route.closest('.trip-card') ? 15 : 0;
+      return [route.querySelector('circle'), route.querySelector('rect')].every((marker, i) => {
+        const box = marker.getBBox();
+        return box.y + box.height <= route.viewBox.baseVal.height - credit &&
+          Math.abs(box.x + box.width / 2 - ends[i].x) < .1 &&
+          Math.abs(box.y + box.height / 2 - ends[i].y) < .1;
+      });
+    })()`), view + '中圆形起点、方形终点应与轨迹对齐');
+    await tab.run('window.savedThumb = document.querySelector(".trip-thumbnail .apple-map-image"); void 0');
+    for (const away of ['/records?tab=charges', '/mine']) {
+      await route(away);
+      await until('!savedThumb.isConnected');
+      await route('/records');
+      await until('!!document.querySelector(".record-view-toggle")');
+      assert.equal(await tab.run('savedThumb === document.querySelector(".trip-thumbnail .apple-map-image")'), true,
+        view + '模式返回时应直接复用已加载的地图');
+    }
+  }
+}
+
 tab.on('Fetch.requestPaused', async ({ request, requestId }) => {
   try {
+    if (holdImages) await holdImages;
     const url = new URL(request.url);
+    if (failTiles && url.pathname !== '/v3/staticmap') {
+      await tab.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
+      return;
+    }
     let body = mockPixel, type = 'image/png';
     if (url.pathname === '/v3/staticmap') {
       const params = url.searchParams;
@@ -158,6 +225,42 @@ try {
   await clickText('使用演示账号');
   await clickText('进入车辆');
   await until('document.querySelector(".amap-preview")?.dataset.mapZoom === "16.350"');
+  const appearance = (selector, style) => until('document.querySelector(' + JSON.stringify(selector) +
+    ')?.dataset.mapAppearance === ' + JSON.stringify(style));
+  const system = value => tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+  await system('light');
+  await route('/mine/appearance');
+  await clickText('深色');
+  await route('/home');
+  await appearance('.amap-preview', 'dark');
+  await route('/location');
+  await appearance('.location-map .amap-view', 'dark');
+  await tab.click('[aria-label="地图设置"]');
+  await tab.click('[aria-label="切换底图"]');
+  await appearance('.location-map .amap-view', 'vector');
+  await route('/home');
+  await appearance('.amap-preview', 'vector');
+  await route('/location');
+  await until('!!document.querySelector(".location-map .amap-view")');
+  if (!await tab.run('!!document.querySelector(".amap-style")')) await tab.click('[aria-label="地图设置"]');
+  for (const style of ['satellite', 'dark', 'dark']) {
+    await tab.click('.amap-style');
+    await appearance('.location-map .amap-view', style);
+  }
+  await until('document.querySelector(".amap-view")?.dataset.mapStyle === "system"');
+  await system('dark');
+  await route('/mine/appearance');
+  await until('!!document.querySelector(".theme-modes")');
+  await tab.click('.theme-modes button:nth-child(2)');
+  await route('/home');
+  await appearance('.amap-preview', 'vector');
+  await route('/mine/appearance');
+  await until('!!document.querySelector(".theme-modes")');
+  await tab.click('.theme-modes button:first-child');
+  await route('/home');
+  await appearance('.amap-preview', 'dark');
+  await system('light');
+  await appearance('.amap-preview', 'vector');
   await route('/location');
   await until('document.querySelector(".location-map .amap-view")?.dataset.mapZoom === "16.350"');
   await tab.click('[aria-label="地图设置"]');
@@ -180,8 +283,7 @@ try {
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
-  await route('/trips/demo-trip-0');
-  await until('!!document.querySelector(' + JSON.stringify(publicTile) + ')');
+  await openSlowTrip(publicTile);
   const drawing = await tab.run(`(() => {
     const trace = document.querySelector('.amap-route-trace');
     const start = document.querySelector('.amap-route [aria-label="起点"]');
@@ -215,7 +317,7 @@ try {
   })()`));
   assert.ok(await tab.run('(() => { const view = document.querySelector(".amap-view"); const tile = view.querySelector("img"); ' +
     'return Number(new URL(tile.src).searchParams.get("z")) === Math.floor(Number(view.dataset.mapZoom)) + 1 ' +
-    '&& parseFloat(tile.style.width) < 256 && !!view.querySelector(".amap-route"); })()'));
+    '&& tile.getBoundingClientRect().width > 0 && tile.getBoundingClientRect().width < 256 && !!view.querySelector(".amap-route"); })()'));
   assert.deepEqual(requests, []);
 
   await route('/location');
@@ -233,14 +335,16 @@ try {
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
-  await route('/trips/demo-trip-0');
+  await openSlowTrip(keyedMap);
   await until('document.querySelector(' + JSON.stringify(keyedMap) + ')?.style.visibility === "visible"');
   assert.deepEqual(requests, [goodKey]);
   assert.equal(await tab.run('document.querySelectorAll(' + JSON.stringify(publicTile) + ').length'), 0);
   assert.equal(await tab.run('!!document.querySelector(".amap-route")'), true);
   await expectAligned();
   const point = await tab.run('(() => { const area = document.querySelector(".amap-drag"); ' +
-    'area.scrollIntoView({ block:"center" }); const box = area.getBoundingClientRect(); return { x: box.x + 32, y: box.y + 30 }; })()');
+    'area.scrollIntoView({ block:"center" }); const box = area.getBoundingClientRect(); ' +
+    'for (let y = box.y + 104; y < box.bottom; y += 20) { const x = box.x + 48; ' +
+    'if (document.elementFromPoint(x, y) === area) return { x, y }; } throw Error("No unobstructed drag area"); })()');
   const imageLeft = () => tab.run('document.querySelector(' + JSON.stringify(keyedMap) + ').getBoundingClientRect().left');
   const previousLeft = await imageLeft();
   const touch = (type, offset) => tab.send('Input.dispatchTouchEvent', { type,
@@ -254,6 +358,38 @@ try {
   await wait(450);
   assert.ok(Math.abs(await imageLeft() - previousLeft - 24) < 1);
   assert.deepEqual(requests, [goodKey]);
+  await expectAligned();
+
+  // Pan, pinch at the first finger, then hand off to that finger again,
+  // all before the next paint. No pending frame may undo the final view.
+  const handoff = await tab.run(`(async ({x,y}) => {
+    const area = document.querySelector('.amap-drag');
+    const pin = () => {
+      const r = document.querySelector('.amap-route [aria-label="起点"]').getBoundingClientRect();
+      return [r.left+r.width/2, r.top+r.height/2];
+    };
+    const move = (type, id, offset) => area.dispatchEvent(new PointerEvent('pointer'+type, {
+      bubbles:true, pointerId:id, pointerType:'touch', button:0, clientX:x+offset, clientY:y,
+    }));
+    const before = pin();
+    // Synthetic pointers have no OS capture target.
+    area.setPointerCapture = () => {};
+    try {
+      move('down',41,0); move('move',41,6);
+      move('down',42,126); move('move',42,132); move('up',42,132);
+      move('move',41,0); move('up',41,0);
+    } finally { delete area.setPointerCapture; }
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame(); await frame();
+    const released = pin();
+    await frame(); await frame();
+    return { before, released, settled:pin() };
+  })(${JSON.stringify(point)})`);
+  for (const [i, anchor] of [point.x, point.y].entries()) {
+    const expected = anchor + (handoff.before[i] - anchor) * 1.05;
+    assert.ok(Math.abs(handoff.released[i] - expected) < 1, JSON.stringify(handoff));
+    assert.ok(Math.abs(handoff.settled[i] - handoff.released[i]) < .1, 'no rebound');
+  }
   await expectAligned();
 
   await tab.click('[aria-label="地图设置"]');
@@ -281,6 +417,16 @@ try {
   for (let i = 0; i < 80 && !requests.includes(invalidKey); i++) await wait(100);
   await until('!document.querySelector(' + JSON.stringify(keyedMap) + ') && !!document.querySelector(' + JSON.stringify(publicTile) + ')');
   assert.equal(requests.filter(key => key === invalidKey).length, 1);
+  await until('!!document.querySelector(".amap-trip .amap-route")');
+  // After primary and backup tiles fail there must still be a usable static track.
+  failTiles = true;
+  await tab.send('Network.setCacheDisabled', { cacheDisabled: true });
+  await route('/trips/demo-trip-1');
+  await until('!!document.querySelector(".amap-trip .amap-grid img[data-failed]")');
+  await until('!!document.querySelector(".amap-trip .amap-route")');
+  assert.equal(await tab.run('!!document.querySelector(".amap-route-trace, .trip-map-cover")'), false);
+  failTiles = false;
+  await tab.send('Network.setCacheDisabled', { cacheDisabled: false });
 
   await route('/amap'); await until('!!document.querySelector(".amap-key-form .btn.ghost")');
   await clickText('清除自填 Key');
@@ -292,10 +438,30 @@ try {
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.disabled === true');
   assert.equal(await tab.run('document.querySelector(' + JSON.stringify(toggle) + ').getAttribute("aria-checked")'), 'false');
   await tab.send('Page.addScriptToEvaluateOnNewDocument', {source: '(' + nativeMapFixture.toString() + ')()'});
+  await tab.run('localStorage.setItem("leapmore.recordDefaultExpanded.trips","true"); localStorage.setItem("leapmore.recordPeriod", JSON.stringify("all"))');
   await tab.navigate(app + '?map-platform=ios#/amap');
   await until('document.querySelector("[aria-label=使用高德地图]")?.getAttribute("aria-checked") === "false"');
-  await route('/location');
+  await route('/home');
+  await until('!!document.querySelector(".home-map-link .apple-map-image")?.naturalWidth');
+  assert.equal(await tab.run('!!document.querySelector(".home-map-link [data-map-pattern]")'), false);
+  assert.equal(await tab.run('nativeMapCalls.some(request => request.minimal)'), false);
+  assert.doesNotMatch(await tab.run('getComputedStyle(document.querySelector(".home-map-link .amap-tiles")).filter'), /home-map-pattern/);
+  await tab.run('window.homeSnapshot = document.querySelector(".home-map-link .apple-map-image"); void 0');
+  await route('/mine');
+  await until('!!document.querySelector(".mine-page")');
+  await route('/records');
+  await until('!!document.querySelector(".record-view-toggle")');
+  await route('/records-source');
+  await until('!!document.querySelector(".records-source")');
+  await route('/records');
+  await until('!!document.querySelector(".record-view-toggle")');
+  await route('/home');
+  await until('!!document.querySelector(".vehicle-surfaces[data-view=home]")');
+  assert.ok(await tab.run('homeSnapshot === document.querySelector(".home-map-link .apple-map-image")'));
+  await tab.run('document.documentElement.style.setProperty("--safe-bottom", "34px")');
+  await tab.click('.home-map-link');
   await until('!!document.querySelector(".location-map .apple-map-image")?.naturalWidth');
+  assert.equal(await tab.run('!!document.querySelector(".location-map [data-map-pattern]")'), false);
   assert.equal(await tab.run('!!document.querySelector(".location-map .amap-key-image")'), false);
   assert.ok(await tab.run(`(() => {
     const pin = document.querySelector('.location-map .amap-car').getBoundingClientRect();
@@ -305,7 +471,46 @@ try {
       Math.abs(pin.top + pin.height / 2 - area.top - area.height / 2) < 1 &&
       frame.top <= area.top && frame.bottom >= area.bottom;
   })()`));
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  const originalCard = await tab.run(`(() => {
+    const card = document.querySelector('.location-card');
+    card.scrollTop = 42;
+    return [card.getBoundingClientRect().top, card.getBoundingClientRect().bottom, card.scrollTop];
+  })()`);
+  await tab.click('.location-bar [data-page-back]');
+  await until('!!document.querySelector(".page-leaving .location-card")');
+  assert.deepEqual(await tab.run(`(() => {
+    const card = document.querySelector('.page-leaving .location-card');
+    return [card.getBoundingClientRect().top, card.getBoundingClientRect().bottom, card.scrollTop];
+  })()`), originalCard, '返回时位置卡片应保持纵向坐标和内部滚动位置');
+  await until('!document.querySelector(".swipe-back-snapshot")');
+  await tab.click('.climate-link');
+  await until('!!document.querySelector(".climate-deck") && !document.querySelector(".swipe-back-snapshot")');
+  for (const height of [667, 874, 760]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', { width: 375, height, deviceScaleFactor: 3, mobile: true });
+    await until('window.innerHeight === ' + height);
+    assert.ok(await tab.run(`(() => {
+      const view = document.querySelector('.app-screen > .app-view');
+      const deck = document.querySelector('.climate-deck');
+      view.scrollTop = view.scrollHeight;
+      return Math.abs(deck.getBoundingClientRect().bottom - view.getBoundingClientRect().bottom) <= 1 &&
+        parseFloat(getComputedStyle(deck).paddingBottom) >= 34;
+    })()`), '空调控制面板应覆盖到屏幕底部并为手势留出安全区，屏高 ' + height);
+  }
+  await tab.run('document.documentElement.style.removeProperty("--safe-bottom"); window.pauseMapKit = true');
+  await route('/trips/demo-trip-0');
+  await until('typeof window.finishMapKit === "function"');
+  assert.equal(await tab.run('!!document.querySelector(".amap-route")'), false);
+  await tab.run('window.pauseMapKit = false; window.finishMapKit()');
+  await until('!!document.querySelector(".amap-trip .apple-map-image")?.naturalWidth');
+  await until('!!document.querySelector(".amap-route")');
+  await tab.run('window.failMapKit = true');
+  await route('/trips/demo-trip-1');
+  await until('!!document.querySelector(".apple-map-error") && !!document.querySelector(".amap-route")');
+  assert.equal(await tab.run('!!document.querySelector(".amap-route-trace, .trip-map-cover")'), false);
+  await tab.run('window.failMapKit = false');
   await checkMapSizes(true);
+  await checkRecordMaps();
   await route('/amap');
   await until('!!document.querySelector("[aria-label=使用高德地图]:not(:disabled)")');
   await tab.click('[aria-label=使用高德地图]');
@@ -316,11 +521,17 @@ try {
   assert.equal(await tab.run('!!document.querySelector(".location-map .apple-map-image")'), false);
   assert.equal(await tab.run('!!document.querySelector(".location-map .amap-paper")'), false);
   await checkMapSizes(false);
+  await route('/home');
+  await until('!!document.querySelector(".home-mini-map .amap-key-image")?.naturalWidth');
+  assert.doesNotMatch(await tab.run('getComputedStyle(document.querySelector(".home-map-link .amap-tiles")).filter'), /home-map-pattern/);
+  await tab.run('localStorage.removeItem("leapmore.recordDefaultExpanded.trips"); localStorage.removeItem("leapmore.recordListViews"); localStorage.removeItem("leapmore.recordPeriod")');
   await tab.run('sessionStorage.setItem("map-platform", "android"); localStorage.setItem("leapmore.amapUseKeyForMap", "false")');
   await tab.navigate(app + '?map-platform=android#/location');
   await until('document.documentElement.dataset.platform === "android" && !!document.querySelector(".location-map .amap-key-image")?.naturalWidth');
+  assert.equal(await tab.run('!!document.querySelector(".location-map [data-map-pattern]")'), false);
   await route('/home');
-  await until('!!document.querySelector(".home-mini-map .amap-key-image")?.naturalWidth');
+  await until('!!document.querySelector(".home-mini-map [data-map-pattern] .amap-key-image")?.naturalWidth');
+  assert.match(await tab.run('getComputedStyle(document.querySelector(".home-map-link .amap-tiles")).filter'), /home-map-pattern/);
   const beforeReopen = requests.length;
   await tab.run('window.savedFullMap = document.querySelector(".location-map .amap-key-image"); window.savedMiniMap = document.querySelector(".home-mini-map .amap-key-image"); void 0');
   await route('/location');

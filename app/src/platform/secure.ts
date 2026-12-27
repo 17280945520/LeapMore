@@ -25,7 +25,7 @@ export type SavedKeyStatus = 'none' | 'paused' | 'pending' | 'unknown';
 // Only read the enum supplied by the vault. Do not fall back to the direct
 // session, the BLE driver or a key export on older native builds.
 export async function pausedKeyStatus(scope: string, vehicleId: string): Promise<SavedKeyStatus> {
-  if (!scope.startsWith('backend:') || !vehicleId || !['android', 'ios'].includes(Capacitor.getPlatform()) ||
+  if (!scope.startsWith('backend:') || !vehicleId || !['android', 'ios', 'openharmony'].includes(Capacitor.getPlatform()) ||
       !Capacitor.isPluginAvailable('LeapVault')) return 'unknown';
   try {
     const result = await vault.pausedKeyStatus({scope, vehicleId});

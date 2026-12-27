@@ -90,12 +90,12 @@ try {
     await tab.reload();
     await until(`JSON.parse(localStorage.getItem('leapmore.source')) === ${JSON.stringify(expected)} && ${sourceIs(false, expected === 'ha')}`);
     assert.deepEqual(await tab.run(harmonySwitches), [[true, 'false'], [false, String(expected === 'ha')]]);
-    assert.match(await tab.run('document.querySelector(".records-source").innerText'), /鸿蒙版无法在后台持续采集车况/);
+    assert.match(await tab.run('document.querySelector(".records-source").innerText'), /当前安装包没有手机采集服务/);
   }
   await tab.click(syncSwitch);
   await until(sourceIs(false, false));
   await until("JSON.parse(localStorage.getItem('leapmore.source')) === 'off'");
   await tab.run('location.hash="/background-guide"');
-  await until("document.body.innerText.includes('鸿蒙版无法在后台持续采集车况')");
-  console.log('鸿蒙模拟桥回归通过：登录与网络诊断、App 后台记录禁用、旧版数据源迁移和 HA 同步入口。');
+  await until("document.body.innerText.includes('当前安装包没有手机采集服务')");
+  console.log('鸿蒙模拟桥回归通过：登录与网络诊断、无原生采集插件时安全降级、旧版数据源迁移和 HA 同步入口。');
 } finally { await tab.close(); }

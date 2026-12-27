@@ -22,13 +22,13 @@ export function mayReadPicture(error: unknown) {
 
 export type ViewerPhase = 'loading' | 'full' | 'unavailable' | 'timeout';
 
-export function viewerEvent(data: Parameters<typeof viewerDiagnosticStep>[0], backendPreview: boolean) {
+export function viewerEvent(data: Parameters<typeof viewerDiagnosticStep>[0], allowPreview: boolean) {
   const step = viewerDiagnosticStep(data);
   let phase: ViewerPhase | undefined;
   if (step === 'ready') phase = 'full';
-  // Keep a slow backend viewer alive after its 25 s first-frame warning.
-  if (data.t === 'err' && step !== 'simplified' && !(backendPreview && step === 'firstTimeout')) phase = 'unavailable';
-  if (data.t === 'runtime-error' && backendPreview) phase = 'unavailable';
+  // Keep a slow viewer alive after its 25 s first-frame warning.
+  if (data.t === 'err' && step !== 'simplified' && !(allowPreview && step === 'firstTimeout')) phase = 'unavailable';
+  if (data.t === 'runtime-error' && allowPreview) phase = 'unavailable';
   return { step, phase };
 }
 

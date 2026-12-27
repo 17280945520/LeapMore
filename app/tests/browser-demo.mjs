@@ -1,3 +1,4 @@
+import { swipeWidget } from './widget-preview.mjs';
 import { browser,wait } from './cdp.mjs';
 import { phoneSwitch, sourceIs } from './record-sources.mjs';
 import assert from 'node:assert/strict';
@@ -41,9 +42,27 @@ const cardSurfaces = selector => b.run(`Array.from(document.querySelectorAll(${J
 })`);
 const surfaceRoutes = {
   '/control': '.sec', '/charging': '.charging-status', '/location': '.location-card',
-  '/energy': '.energy-card .card', '/trips/demo-trip-0': '.record-face', '/charges/demo-charge-0': '.record-face',
+  '/energy': '.energy-card .card', '/trips/demo-trip-0': '.trip-map-panel', '/charges/demo-charge-0': '.trip-map-panel',
 };
 async function sameSurfaces(expected, selector) {
+ // The map, statistics and detail screens use the shared glass surface.
+ if (['.location-card', '.energy-card .card', '.trip-map-panel'].includes(selector)) {
+   const surfaces = await b.run(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(card => {
+     const sample = document.createElement('div');
+     sample.style.cssText = 'background:var(--tab-glass);box-shadow:var(--tab-shadow);backdrop-filter:var(--tab-filter)';
+     card.append(sample);
+     const read = node => { const s = getComputedStyle(node); return [s.backgroundImage, s.boxShadow, s.backdropFilter, s.borderWidth]; };
+     const pair = [read(card), read(sample)];
+     sample.remove();
+     return pair;
+   })`);
+   assert.ok(surfaces.length, selector);
+   for (const [actual, reference] of surfaces) {
+     assert.match(reference[0], /gradient/);
+     assert.deepEqual(actual, reference, selector);
+   }
+   return;
+ }
  const surfaces = await cardSurfaces(selector);
  assert.ok(surfaces.length > 0, selector);
  for (const surface of surfaces) {
@@ -126,14 +145,20 @@ try{
    assert.equal(await mapIsDark(),dark);
  };
  await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
- await waitMapTheme(true);
+ await wait(180);
+ await waitMapTheme(false);
  assert.equal(await b.run('document.documentElement.dataset.theme'),'light');
+ await page('/mine/appearance');
+ await b.click('.theme-modes button:first-child');
+ await page('/location');
+ await waitMapTheme(true);
+ assert.equal(await b.run('document.documentElement.dataset.theme'),'dark');
  await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
  await waitMapTheme(false);
  await b.send('Emulation.setEmulatedMedia',{features:[]});
  await page('/records');
  assert.deepEqual(await b.run('[...document.querySelectorAll(".records-actions button,.records-actions a")].map(el=>el.ariaLabel)'),
-   ['行程时间范围，本周','记录设置']);
+   ['行程时间范围，本周','行程显示，列表','记录设置']);
  assert.ok(await b.run('document.querySelector(".appbar .record-tabs") && [...document.querySelectorAll(".records-actions .icon-action")].every(el=>!el.textContent.trim())'));
  assert.doesNotMatch(await b.run('document.body.innerText'),/记录说明/);
  const openCharging = async () => {
@@ -227,17 +252,17 @@ try{
      targets.slice(i + 1).every(t => r.right <= t.left || r.left >= t.right || r.bottom <= t.top || r.top >= t.bottom));
  })()`));
  await b.click('dialog[open] [aria-label="关闭"]');
- await page('/widgets'); assert.ok(await b.run(`${find('寻车')}.getAttribute('aria-label') === '鸣笛寻车'`));
+ await page('/widgets'); assert.ok(await b.run(`${find('寻车', '.widget-slide[aria-hidden=false] button')}.getAttribute('aria-label') === '鸣笛寻车'`));
  assert.equal(await b.run("document.querySelectorAll('.widget-medium .widget-stat, .widget-medium .widget-energy').length"), 2);
  const widgetRangeCaption = () => b.run(`(() => {
-   const label = document.querySelector('.widget-range .widget-stat > span');
+   const label = document.querySelector('.widget-medium .widget-range .widget-stat > span');
    return [label.textContent, getComputedStyle(label).fontSize];
  })()`);
  const [rangeCaption, rangeFontSize] = await widgetRangeCaption();
  assert.equal(rangeCaption, '剩余续航');
  assert.ok(await b.run("!!document.querySelector('.widget-telemetry .widget-charge-state')"));
- await b.click('.widget-picker button:first-child'); assert.equal(await b.run(`!!${find('寻车')}`),false);
- await b.click('.widget-picker button:last-child'); assert.equal(await b.run(`!!${find('寻车')}`),true); await shot('widget-320');
+ await swipeWidget(b, 'small'); assert.equal(await b.run(`!!${find('寻车', '.widget-slide[aria-hidden=false] button')}`),false);
+ await swipeWidget(b, 'large'); assert.equal(await b.run(`!!${find('寻车', '.widget-slide[aria-hidden=false] button')}`),true); await shot('widget-320');
 
  async function openDemoSettings() {
    await page('/mine');
@@ -342,9 +367,9 @@ try{
  await b.click('[aria-label=模拟行驶]'); await page('/home'); assert.match(await b.run('document.body.innerText'),/停车挂 P/);
  await page('/widgets');
  assert.deepEqual(await widgetRangeCaption(), ['CLTC', rangeFontSize]);
- assert.equal(await b.run('document.querySelectorAll(".widget-actions button:disabled").length'), 4);
+ assert.equal(await b.run('document.querySelectorAll(".widget-medium .widget-actions button:disabled").length'), 4);
  assert.equal(await b.run('!!document.querySelector(".widget-page .driving-notice, .widget-frame a, .widget-frame button:enabled")'), false);
- await b.run('document.querySelector(".widget-actions [aria-label=上锁车门]").click()');
+ await b.run('document.querySelector(".widget-medium .widget-actions [aria-label=上锁车门]").click()');
  assert.equal(await b.run('!!document.querySelector("dialog[open]")'), false);
  await page('/home');
  await b.click('.hero-actions [aria-label=上锁车门]'); await click('确认发送');
@@ -396,7 +421,7 @@ try{
  await slide('[aria-label="记录类型"]', 44);
  assert.match(await b.run('location.hash'), /tab=charges/);
  assert.ok(await b.run(`(() => {
-   const summary = document.querySelector('.period-summary'), record = summary.nextElementSibling.querySelector('h2');
+   const summary = document.querySelector('.period-summary'), record = document.querySelector('.record-day > summary time');
    return record.getBoundingClientRect().top - summary.getBoundingClientRect().bottom >= 10;
  })()`));
  await page('/records-source');

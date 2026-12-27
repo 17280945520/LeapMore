@@ -26,7 +26,8 @@ button:disabled { cursor: default; }
 @supports (height: 100dvh) { :root { --app-height: 100dvh; } }
 .app-screen { --sw: min(100vw, 460px); --sh: var(--app-height); border-radius: 0; width: var(--sw); height: var(--sh); }
 .app-view { outline: none; overscroll-behavior: none; padding-bottom: var(--safe-bottom); }
-.with-nav .app-view { padding-bottom: calc(76px + var(--nav-bottom)); }
+/* A departing page keeps its own safe area when nested in a tab screen. */
+.with-nav > .app-view { padding-bottom: calc(76px + var(--nav-bottom)); }
 .with-nav[data-nav-concealed] > .app-view { padding-bottom: var(--safe-bottom); }
 .with-nav > .app-view > .app-scroll-content { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .swipe-back-snapshot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
@@ -263,7 +264,6 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .favorite-delete, .favorite-add, .place-manual { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; border: 0; font: inherit; touch-action: manipulation; cursor: pointer; }
 .favorite-delete { flex: none; width: 44px; border-radius: 12px; color: var(--text2); background: transparent; }
 .favorite-delete:active { background: var(--bg-soft); color: var(--error); }
-.favorite-add { width: 100%; margin-top: 4px; border-radius: 12px; background: var(--card-2); color: var(--icon-outline); font-size: 14px; font-weight: 600; }
 .app-dialog .place-search-sheet { display: flex; flex-direction: column; height: min(540px, 82%); overflow: hidden; }
 .place-search-sheet > :not(.place-search-results) { flex-shrink: 0; }
 .place-search-field { display: flex; align-items: center; gap: 10px; padding: 0 13px; min-height: 46px; background: var(--card-2); border: 1px solid var(--line); border-radius: 14px; color: var(--text2); }
@@ -357,6 +357,8 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 .charge-place { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: 2px; color: var(--text2); font-size: 10.5px; }
 .charge-place > svg { flex: none; }
 .charge-place-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Ellipsize the common province/city prefix. The inner bdi keeps numbers and punctuation in reading order. */
+.trip-row .charge-place-value { min-width: 0; direction: rtl; text-align: left; }
 .charge-place-detail { align-items: baseline; gap: 6px; margin: 0; font-size: 13px; }
 .charge-place-detail > svg { align-self: flex-start; }
 .charge-place-detail .charge-place-value { flex: 1; color: var(--text); white-space: normal; overflow-wrap: anywhere; }
@@ -375,10 +377,7 @@ button.vcard { appearance: none; font: inherit; text-align: left; color: inherit
 @media (prefers-reduced-motion: reduce) { .energy-card { transition: none; } }
 .sample-timeline .chart-svg { pointer-events: none; }
 .record-detail > * + *, .record-detail-content > * + *, .profile + .list-card, .list-card + .list-card { margin-top: 12px; }
-.trip-metrics-extra { overflow: hidden; transition: height 220ms var(--ease-out); }
-.trip-metrics-extra[data-dragging] { transition: none; }
 .trip-metrics-row { padding-top: 16px; }
-.trip-info-expandable { padding-bottom: 0; }
 .trip-metrics-handle { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 34px; margin: 0; padding: 0 0 9px; border: 0; background: none; color: var(--text2); cursor: ns-resize; touch-action: none; user-select: none; }
 .trip-metrics-grip { width: 30px; height: 4px; border-radius: 9px; background: currentColor; opacity: .45; }
 .trip-metrics-handle:active { color: var(--icon-outline); }
@@ -395,7 +394,7 @@ html[data-theme=dark] .sample-card { --sample-temp: #f4ae7b; }
 }
 @keyframes record-popover-in { from { opacity: 0; transform: translateY(-3px) scale(.97); } }
 @media (prefers-reduced-motion: reduce) {
-  .record-range-toggle svg, .trip-metrics-extra { transition: none; }
+  .record-range-toggle svg { transition: none; }
 }
 .demo-settings-sheet .debug-grants { margin: 13px 0; }
 .demo-settings-sheet .debug-grants input { min-height: 22px; }
@@ -438,12 +437,12 @@ html[data-theme='dark'] :is(.record-detail-content .amap-view, .trip-thumbnail) 
 .trip-thumbnail-map { position: absolute; inset: 0; }
 .trip-thumbnail-empty { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text2); text-align: center; font-size: 9px; line-height: 1.2; }
 .amap-tiles, .amap-tint, .amap-drag, .amap-route { position: absolute; inset: 0; }
-.amap-tiles { color-scheme: only light; }
+.amap-tiles { color-scheme: only light; filter: var(--map-pattern, none); }
 .amap-tiles img { width: 256px; height: 256px; position: absolute; object-fit: fill; }
-.amap-tiles.amap-paper { filter: url(#amap-paper-light); }
+.amap-tiles.amap-paper { filter: var(--map-pattern,) url(#amap-paper-light); }
 .apple-map-error { position: absolute; bottom: 7px; right: 9px; font-size: 11px; color: var(--muted); }
-.is-dark > .amap-tiles:not(.apple-tiles) { filter: invert(.86) hue-rotate(170deg) saturate(.75); }
-.is-dark > .amap-tiles.amap-paper { filter: url(#amap-paper-dark); }
+.is-dark > .amap-tiles:not(.apple-tiles) { filter: var(--map-pattern,) invert(.86) hue-rotate(170deg) saturate(.75); }
+.is-dark > .amap-tiles.amap-paper { filter: var(--map-pattern,) url(#amap-paper-dark); }
 .amap-car { position: absolute; z-index: 2; border: solid 2px white; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--on-accent); transform: translate(-50%, -50%); box-shadow: var(--shadow-float); }
 .amap-ctl { position: absolute; z-index: 3; right: 6px; top: 8px; display: grid; gap: 4px; }
 .amap-ctl button { border: 0; border-radius: 8px; min-width: 35px; height: 31px; background: var(--card); color: var(--text); }
@@ -979,9 +978,12 @@ html[data-platform=ios] .climate-bar .sub { white-space: nowrap; }
 .climate-weather { border-inline-start: 1px solid var(--line); padding-inline-start: clamp(8px, 3vw, 16px); }
 .climate-schedule { justify-self: end; min-height: 44px; padding: 0 5px; color: var(--text); font: inherit; font-size: 13px; background: none; border: 0; }
 .climate-scroll-content { display: flex; flex-direction: column; min-height: 100%; }
+/* The controls already include the bottom inset. Let their surface reach the screen edge. */
+.app-screen[data-route=climate] > .app-view { padding-bottom: 0; }
 .climate-page.page { display: flex; flex: 1 0 auto; flex-direction: column; min-height: 0; padding: 0; gap: 0; }
 .climate-page > .hint { margin: 6px 14px; }
 .climate-deck { position: relative; background: var(--card); border-radius: 26px 26px 0 0; padding: 12px 20px max(10px, var(--safe-bottom)); text-align: center; }
+.climate-deck[data-cabin=false] { flex-grow: 1; }
 .climate-deck[data-writable=true][data-cabin=false] { margin-top: 48px; }
 .climate-deck[data-writable=true] .climate-setting, .climate-deck > .fan-control, .prep-air-controls > :is(.climate-setting, .fan-control) {
   display: grid; font-size: 13px; grid-template-columns: 5.25em minmax(0, 1fr); align-items: center; column-gap: 8px;
@@ -1060,7 +1062,7 @@ html[data-platform=ios] .climate-bar .sub { white-space: nowrap; }
   .appbar.climate-bar { padding-top: max(6px, var(--safe-top)); }
   .climate-cabin { --cabin-pad: 3px; }
   .climate-cabin[data-rows="2"], .climate-cabin[data-rows="1"] { flex-basis: calc(295px + 2 * var(--cabin-pad)); }
-  .climate-deck { padding: 10px 14px; }
+  .climate-deck { padding-top: 10px; padding-inline: 14px; }
   .prep-editor .climate-slider { gap: 2px; width: 100%; margin: 0 auto; }
   .climate-quick { margin-top: 8px; }
   .climate-quick button { gap: 2px; }

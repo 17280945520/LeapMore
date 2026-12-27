@@ -130,14 +130,21 @@ async function until(expression, timeout = 10_000) {
   }
   assert.fail(expression + '\n' + await run('document.body.innerText') + '\n' + page.errors.join('\n'));
 }
-const resync = '[...document.querySelectorAll(".widget-page button")].find(b => b.textContent === "重新同步小组件")';
+const resync = 'document.querySelector(".settings-back button[aria-label=刷新小组件]")';
+async function checkCompactPage() {
+  assert.doesNotMatch(await run('document.querySelector(".widget-page").innerText'),
+    /小组件同步|上次写入|车况已写入|重新同步小组件|当前车况没有提供续航|等待系统刷新|小组件已读取|等待大号小组件刷新/);
+  assert.equal(await run(resync + '.innerText'), '');
+}
 async function checkStatus(status, message, failOnce = false) {
   await until(resync + '?.disabled === false');
   const [updates, reads] = await run('[widgetTest.updates.length, widgetTest.statusReads]');
   if (failOnce) await run('widgetTest.failures = 1');
   await run('Object.assign(widgetTest.status,' + JSON.stringify(status) + ');' + resync + '.click()');
   await until('widgetTest.updates.length > ' + updates + ' && widgetTest.statusReads > ' + reads +
-    ' && document.querySelector(".widget-page [role=status]")?.innerText.includes(' + JSON.stringify(message) + ')');
+    ' && ' + resync + '?.disabled === false');
+  if (message) await until('document.querySelector(".app-toast")?.textContent.includes(' + JSON.stringify(message) + ')');
+  await checkCompactPage();
   assert.equal(await run('widgetTest.updates.at(-1).ok'), !failOnce && status.shared !== false);
 }
 try {
@@ -158,7 +165,8 @@ try {
   assert.deepEqual(retried.summary, failed.summary);
   assert.equal(retried.summary.soc, '73%');
   assert.equal(retried.summary.range, '— km');
-  await until('document.body.innerText.includes("当前车况没有提供续航")');
+  await until(resync + '?.disabled === false');
+  await checkCompactPage();
   assert.equal(retried.summary.simulated, false);
   assert.equal(await run('widgetTest.clears'), 0);
 
@@ -171,15 +179,15 @@ try {
   assert.deepEqual(await run('widgetTest.summary()'), retried.summary);
   console.log('iOS 小组件首次投递失败后重试同一快照，回到前台再次同步。');
 
-  await checkStatus({ extensionPresent: false }, '此安装包缺少小组件扩展');
-  await checkStatus({ extensionPresent: true, shared: false }, 'App Group 签名权限');
-  await checkStatus({ shared: true }, '车况写入失败', true);
-  await checkStatus({ configured: false, read: false }, '请将 LeapMore 车辆添加到桌面');
-  await checkStatus({ configured: true }, '等待系统刷新卡片');
-  await checkStatus({ read: true }, '小组件已读取最近一次车况');
-  await checkStatus({ pendingSizes: ['large'] }, '等待大号小组件刷新');
+  await checkStatus({ extensionPresent: false }, '未找到小组件扩展');
+  await checkStatus({ extensionPresent: true, shared: false }, '无法访问小组件共享存储');
+  await checkStatus({ shared: true }, '小组件刷新失败', true);
+  await checkStatus({ configured: false, read: false });
+  await checkStatus({ configured: true });
+  await checkStatus({ read: true });
+  await checkStatus({ pendingSizes: ['large'] });
   assert.deepEqual(await run('widgetTest.summary()'), retried.summary);
-  console.log('桌面卡片能区分扩展缺失、共享权限和系统刷新等待，手动重新同步后确认读取。');
+  console.log('右上角刷新按钮可重新写入小组件，异常有即时反馈，页面不再常驻同步说明。');
 
   const widgetPin = '[role=switch][aria-label="小组件免密码控车"]';
   const shortcutPin = '[role=switch][aria-label="控制中心免密码控车"]';

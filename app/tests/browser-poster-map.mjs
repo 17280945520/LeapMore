@@ -53,13 +53,28 @@ try {
     let refused=false;
     try { await sample(config); } catch(e){refused=e instanceof TrackMapError;}
     const withoutMap=await sample(null);
+    // No route selected: export must also work offline, without leaking a
+    // place name, wall-clock time, or unselected metrics into the bitmap.
+    const drawn=[];
+    const fill=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(label,...args) {
+      if(this.canvas.width===1080)drawn.push(label);
+      return fill.call(this,label,...args);
+    };
+    try {
+      await trackImage({...trip, distanceKm:8, avgSpeedKmh:48, energyKwh:1.5,
+        speeds:[{at:start,value:18},{at:start+10000,value:36}]},config,
+        {fields:new Set(['energy','speed']),addresses:['起点地址','终点地址']});
+    } finally { CanvasRenderingContext2D.prototype.fillText=fill; }
+    const selectedOnly=drawn.includes('行程耗电')&&drawn.includes('车速')&&drawn.includes('开始')&&
+      !drawn.some(label=>/地址|地图|行驶里程|平均速度|最高|年|:/.test(label));
     cancelled=new AbortController();
     let stopped=false;
     try { await sample({...config,signal:cancelled.signal}); } catch(e){stopped=e.name==='AbortError';}
-    return {keyed,tiles,satellite,refused,withoutMap,stopped,cancellationRequests,transportAborted};
+    return {keyed,tiles,satellite,refused,withoutMap,selectedOnly,stopped,cancellationRequests,transportAborted};
   })()`);
   assert.deepEqual(result, { keyed:[true,false,false], tiles:[false,false,true], satellite:[false,true,false],
-    refused:true, withoutMap:[true,true,true], stopped:true, cancellationRequests:1, transportAborted:true });
+    refused:true, withoutMap:[true,true,true], selectedOnly:true, stopped:true, cancellationRequests:1, transportAborted:true });
   await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.webkit = {messageHandlers:{bridge:{}}};
     window.Capacitor = {

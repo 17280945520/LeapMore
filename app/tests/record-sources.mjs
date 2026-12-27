@@ -8,7 +8,7 @@ export const checked = (selector, on) =>
   `document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-checked")==="${on}"`;
 export const sourceIs = (phone, sync) => checked(phoneSwitch, phone) + ' && ' + checked(syncSwitch, sync);
 
-// HarmonyOS can sync through a paired backend, but cannot sample in the background.
+// Check both current and legacy Harmony shells. Only those with LeapRecorder can sample.
 export const harmonySwitches = `[${JSON.stringify(phoneSwitch)}, ${JSON.stringify(syncSwitch)}].map(selector => {
   const button = document.querySelector(selector);
   return [button.disabled, button.getAttribute('aria-checked')];

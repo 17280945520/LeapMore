@@ -25,11 +25,11 @@ test('Harmony bridge keeps bodyless POST and JSON POST distinct, reports sanitiz
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
     { exports: plugin.exports, require: (name: string) => modules[name] ?? {} });
   const net = new plugin.exports.LeapNet();
-  async function send(method: string, body?: string) {
+  async function send(method: string, body?: string, binary = false) {
     let result, failure;
     const params: Record<string, string | undefined> = { url: 'https://example.invalid/test', method, body };
     await net.request({ getString: (key: string) => params[key] ?? '',
-      getObject: () => ({}), getNumber: () => 8000, getBoolean: () => false,
+      getObject: () => ({}), getNumber: () => 8000, getBoolean: (key: string) => key === 'binary' && binary,
       resolve: (reply: unknown) => { result = reply; }, rejectMessage: (code: string, message: string) => { failure = { code, message }; } });
     if (failure) throw failure;
     return result;
@@ -40,6 +40,9 @@ test('Harmony bridge keeps bodyless POST and JSON POST distinct, reports sanitiz
   assert.deepEqual(requests.map(r => [r.method, Object.hasOwn(r, 'extraData'), r.extraData]),
     [['GET', false, undefined], ['POST', false, undefined], ['POST', true, '{"mode":"test"}']]);
   assert.equal(requests[0].readTimeout, 8000);
+  assert.equal(requests[0].maxLimit, undefined);
+  await send('GET', undefined, true);
+  assert.equal(requests.at(-1)?.maxLimit, 100 * 1024 * 1024);
   for (const [nativeCode, kind] of [[401, 'request'], [201, 'permission'], [2300006, 'dns'], [2300028, 'timeout'], [2300060, 'tls'], [2300999, 'transport']] as const) {
     code = nativeCode;
     await assert.rejects(send('POST'), (error: unknown) => {

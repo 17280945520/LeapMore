@@ -9,10 +9,20 @@ const bridge = registerPlugin<{
     visible: true; dark: boolean; iconMasks?: string[]; selected: number;
     systemTabBar: true; blocked: boolean; tint?: number;
   }): Promise<{ system?: boolean }>;
+  preview(): Promise<{ image?: string; height?: number }>;
   addListener(event: 'systemTabSelected', listener: (data: { index: number }) => void): Promise<PluginListenerHandle>;
 }>(name);
 
 const iconMasks = new Map<string, Promise<string>>();
+// No page pixels here, only UIKit's four items. A quick second push can
+// reuse the same bar before the newly mounted controller has settled.
+let cachedBar: { key: string; image: HTMLImageElement } | undefined;
+let activeKey = '';
+let retireFrame = 0;
+
+export function copyIosBar() {
+  if (cachedBar?.key === activeKey) return cachedBar.image.cloneNode() as HTMLImageElement;
+}
 
 function iconMask(svg: SVGSVGElement) {
   const key = svg.outerHTML;
@@ -57,17 +67,56 @@ export function useIosGlassNavigation(source: RefObject<HTMLDivElement>, selecte
     let listener: PluginListenerHandle | undefined;
     let masks: string[] | undefined;
     let previous = '';
-    const hide = () => {
+    let previewTimer = 0;
+    function clearPreview() {
+      window.clearTimeout(previewTimer);
+      activeKey = '';
+    }
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    function queuePreview() {
+      clearPreview();
+      if (!shown || reduced.matches) return;
+      const key = activeKey = JSON.stringify([previous, innerWidth, innerHeight, devicePixelRatio]);
+      if (cachedBar?.key === key) return;
+      cachedBar = undefined;
+      // Render once the system selection animation is at rest, never on tap.
+      previewTimer = window.setTimeout(async () => {
+        try {
+          const { image, height } = await bridge.preview();
+          if (!image || !height) return;
+          const bar = new Image();
+          bar.className = 'ios-bar-preview';
+          bar.alt = '';
+          bar.style.height = height + 'px';
+          bar.src = 'data:image/png;base64,' + image;
+          await bar.decode();
+          if (active && shown && activeKey === key && !reduced.matches) cachedBar = { key, image: bar };
+        } catch { /* The system bar remains usable on an older native bridge. */ }
+      }, 380);
+    }
+    const hide = (unmount = false) => {
+      const handoff = unmount && cachedBar?.key === activeKey && !document.hidden;
+      clearPreview();
       if (!shown) return;
       shown = false;
       previous = '';
-      void bridge.update({ visible: false }).catch(() => {});
+      // The first WebKit paint may lag the native view on a cold push.
+      // Keep UIKit visible until the replacement is on screen.
+      const retire = () => {
+        if (handoff && !document.hidden && document.querySelector('.page-staging .ios-bar-preview')) {
+          retireFrame = requestAnimationFrame(retire);
+        } else {
+          void bridge.update({ visible: false }).catch(() => {});
+        }
+      };
+      if (handoff) retireFrame = requestAnimationFrame(retire);
+      else retire();
     };
     function update() {
       if (!active || !listener || !masks) return;
       const { selected, dark, concealed } = current.current;
       const blocked = !!document.querySelector('dialog.anchored-dialog[open]');
-      if (concealed || pageHidden || document.hidden || document.querySelector('dialog[open]:not(.anchored-dialog)') ||
+      if (concealed || pageHidden || document.hidden || document.querySelector('dialog[open]:not(.anchored-dialog), .page-leaving') ||
         (!blocked && document.querySelector('._dialog_overlay'))) {
         hide();
         return;
@@ -76,13 +125,16 @@ export function useIosGlassNavigation(source: RefObject<HTMLDivElement>, selecte
       const tint = /^#[a-f\d]{6}$/i.test(accent) ? Number.parseInt(accent.slice(1), 16) : undefined;
       const key = JSON.stringify([selected, dark, tint, blocked]);
       if (previous === key) return;
+      cancelAnimationFrame(retireFrame);
+      clearPreview();
       previous = key;
       shown = true;
       void bridge.update({ visible: true, systemTabBar: true, selected, dark, tint, blocked,
         iconMasks: iconsSent ? undefined : masks }).then(() => {
         iconsSent = true;
+        if (active && shown && key === previous) queuePreview();
       }).catch(error => {
-        if (active && key === previous) previous = '';
+        if (active && key === previous) { previous = ''; clearPreview(); }
         console.warn('无法显示系统标签栏', error);
       });
     }
@@ -93,6 +145,8 @@ export function useIosGlassNavigation(source: RefObject<HTMLDivElement>, selecte
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
     window.addEventListener('pagehide', pageHide);
     window.addEventListener('pageshow', pageShow);
+    window.addEventListener('resize', queuePreview);
+    reduced.addEventListener('change', queuePreview);
     document.addEventListener('visibilitychange', update);
     sync.current = update;
     void bridge.addListener('systemTabSelected', ({ index }) => {
@@ -114,9 +168,11 @@ export function useIosGlassNavigation(source: RefObject<HTMLDivElement>, selecte
       observer.disconnect();
       window.removeEventListener('pagehide', pageHide);
       window.removeEventListener('pageshow', pageShow);
+      window.removeEventListener('resize', queuePreview);
+      reduced.removeEventListener('change', queuePreview);
       document.removeEventListener('visibilitychange', update);
       void listener?.remove().catch(() => {});
-      hide();
+      hide(true);
     };
   }, [source]);
 }
