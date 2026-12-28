@@ -182,7 +182,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
   const toolsId = useId();
   const routeMaskId = useId().replace(/:/g, '');
   const [routeIntro, setRouteIntro] = useState(() => animateRoute && !matchMedia(reducedMotionQuery).matches);
-  const intro = useTripMapReveal(!!route && !preview, illustrated && keyReady);
+  const intro = useTripMapReveal(!preview && (!!route || marker === 'charge'), illustrated && keyReady);
 
   const toolBox = useRef<HTMLDivElement>(null);
   const toolButton = useRef<HTMLButtonElement>(null);
@@ -486,7 +486,7 @@ export const AmapView = memo(function AmapView({ lat, lon, height = 240, marker 
           <span><Icon name={favoriteIcon(favorite.place)} size={17} /></span>
         </span>;
       })}
-      {!route && !preview && <button
+      {!intro.covered && !route && !preview && <button
         className={marker === 'charge' ? 'amap-car record-station' : 'amap-car'}
         style={{ left: carLeft, top: carTop }}
         onClick={() => { onLocateVehicle?.(); setFollow(true); updateCamera({ center: [lat, lon], zoom: z }); }}

@@ -244,7 +244,7 @@ test('manual Harmony LAN check uses one credential-free HEAD, no proxy or redire
   const { probeLan } = await import('../src/data/backend/lan.ts');
   const rejects = (code: string, url = address) => assert.rejects(probeLan(url), { code });
   await rejects('lan_address', address + '/#code=secret');
-  await rejects('lan_address', 'http://127.0.0.1:8080');
+  await rejects('lan_address', 'http://127.1:8080');
   assert.equal(attempts, 0);
   await probeLan(address);
   clock -= 200_000;

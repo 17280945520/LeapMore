@@ -582,6 +582,7 @@ try {
         '估算取电', '设定充电效率', '平均电价', '平均采样功率', '最大功率', '电池最低温']);
     } else assert.ok(await b.run("!document.querySelector('.trip-map-handle') && document.querySelector('.charge-breakdown')?.checkVisibility()"));
     assert.ok(await b.run("document.querySelector('.charge-info').firstElementChild.matches('dl') && !document.querySelector('.charge-info .pill')"));
+    await until('!!document.querySelector(".record-detail-content .record-station")');
     assert.ok(await b.run(`(() => {
       const map = document.querySelector('.record-detail-content .amap-record');
       return getComputedStyle(map).getPropertyValue('--map-control-opacity').trim() === '.9' &&
@@ -594,6 +595,7 @@ try {
     const initialZoom = await currentZoom();
     await b.click('[aria-label=放大]');
     assert.equal(await currentZoom(), initialZoom + 1);
+    assert.ok(await b.run('!!document.querySelector(".record-station") && !document.querySelector(".trip-map-cover")'));
     await b.click('[aria-label=回到充电位置]');
     assert.equal(await currentZoom(), initialZoom);
     assert.ok(await b.run('!!document.querySelector(".record-stack[data-active=data]") && !document.querySelector(".sample-card")'));

@@ -159,12 +159,12 @@ class Emulator:
 
     def exercise(self, ha, phone_recording=False):
         self.launch()
-        for prompt in ("我知道了", "连接个人后端", "Home Assistant", "局域网 HTTP"):
+        for prompt in ("我知道了", "连接个人后端", "Home Assistant", "HTTP 加密配对"):
             self.press(prompt)
-        self.fill(self.screen("局域网加密配对码"), 0, ADDRESS)
-        self.fill(self.screen("局域网加密配对码"), 1, ha.code)
+        self.fill(self.screen("HTTP 加密配对码"), 0, ADDRESS)
+        self.fill(self.screen("HTTP 加密配对码"), 1, ha.code)
         self.press("验证并查看车辆")
-        warning = self.screen("使用局域网 HTTP？")
+        warning = self.screen("使用 HTTP 加密配对？")
         assert contains(warning, ADDRESS)
         self.press("确认并配对", warning)
         preview = self.screen("确认授权范围", timeout=60)

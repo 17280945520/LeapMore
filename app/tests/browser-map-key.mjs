@@ -13,23 +13,22 @@ const mockPixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/
 const mockErrors = [];
 let holdImages;
 let failTiles = false;
-async function openSlowTrip(selector) {
+async function openSlowRecord(path, selector) {
   let release;
   holdImages = new Promise(resolve => { release = resolve; });
   try {
-    await route('/trips/demo-trip-0');
+    await route(path);
     await until('!!document.querySelector(' + JSON.stringify(selector) + ')');
     await wait(900);
-    assert.ok(await tab.run('!!document.querySelector(".amap-trip[aria-busy=true] .trip-map-cover:not([data-revealing])")'));
-    assert.equal(await tab.run('!!document.querySelector(".amap-route, .amap-speed-legend")'), false);
+    assert.ok(await tab.run('!!document.querySelector(".amap-record[aria-busy=true] .trip-map-cover:not([data-revealing])")'), path);
+    assert.equal(await tab.run('!!document.querySelector(".amap-route, .amap-speed-legend, .record-station")'), false);
   } finally {
     holdImages = undefined;
     release();
   }
-  // The animation clock is frozen. Finishing the map must start the route
-  // at zero progress, even if the network took longer than the entire intro.
+  // Freeze the animation clock so neither overlay can appear before the cover clears.
   await until('!!document.querySelector(".trip-map-cover[data-revealing]")');
-  assert.equal(await tab.run('!!document.querySelector(".amap-route")'), false);
+  assert.equal(await tab.run('!!document.querySelector(".amap-route, .record-station")'), false);
   const delays = await tab.run(`(() => {
     const animations = document.querySelector('.trip-map-cover').getAnimations({ subtree: true });
     const delays = [...new Set(animations.map(a => a.effect.getTiming().delay))];
@@ -37,7 +36,8 @@ async function openSlowTrip(selector) {
     return delays;
   })()`);
   assert.ok(delays.length > 1);
-  await until('!!document.querySelector(".amap-route-trace")');
+  await until(path.startsWith('/trips/') ? '!!document.querySelector(".amap-route-trace")' :
+    '!!document.querySelector(".record-station time") && !document.querySelector(".trip-map-cover")');
 }
 
 // Exercise the same Capacitor bridge shape on each platform, without storing a real key.
@@ -283,7 +283,8 @@ try {
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
-  await openSlowTrip(publicTile);
+  await openSlowRecord('/charges/demo-charge-0', publicTile);
+  await openSlowRecord('/trips/demo-trip-0', publicTile);
   const drawing = await tab.run(`(() => {
     const trace = document.querySelector('.amap-route-trace');
     const start = document.querySelector('.amap-route [aria-label="起点"]');
@@ -326,6 +327,9 @@ try {
   await route('/trips/demo-trip-0');
   await until('!!document.querySelector(\'.amap-route [aria-label="终点"]\')');
   assert.equal(await tab.run('!!document.querySelector(".amap-route-trace")'), false);
+  await route('/charges/demo-charge-0');
+  await until('!!document.querySelector(".record-station")');
+  assert.equal(await tab.run('!!document.querySelector(".trip-map-cover")'), false);
   await tab.send('Emulation.setEmulatedMedia', { features: [] });
 
   await route('/amap'); await until('!!document.querySelector(".amap-key-form .btn.ghost")');
@@ -335,7 +339,7 @@ try {
   await until('document.querySelector(".amap-key-form [role=status]")?.textContent === "已保存到本机。"');
   assert.equal(await tab.run('!!document.querySelector("dialog[open]")'), false);
   await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
-  await openSlowTrip(keyedMap);
+  await openSlowRecord('/trips/demo-trip-0', keyedMap);
   await until('document.querySelector(' + JSON.stringify(keyedMap) + ')?.style.visibility === "visible"');
   assert.deepEqual(requests, [goodKey]);
   assert.equal(await tab.run('document.querySelectorAll(' + JSON.stringify(publicTile) + ').length'), 0);
@@ -408,6 +412,9 @@ try {
   assert.match(await tab.run('document.querySelector(' + JSON.stringify(publicTile) + ').src'), /webst/);
 
   await tab.click('[aria-label="切换底图"]');
+  await tab.send('Animation.setPlaybackRate', { playbackRate: 0 });
+  await openSlowRecord('/charges/demo-charge-0', keyedMap);
+  await tab.send('Animation.setPlaybackRate', { playbackRate: 1 });
   await route('/amap'); await until('!!document.querySelector(".amap-key-form .btn.ghost")');
   await until('document.querySelector(' + JSON.stringify(toggle) + ')?.getAttribute("aria-checked") === "true"');
   await enterKey(invalidKey);
@@ -425,6 +432,9 @@ try {
   await until('!!document.querySelector(".amap-trip .amap-grid img[data-failed]")');
   await until('!!document.querySelector(".amap-trip .amap-route")');
   assert.equal(await tab.run('!!document.querySelector(".amap-route-trace, .trip-map-cover")'), false);
+  await route('/charges/demo-charge-0');
+  await until('!!document.querySelector(".record-station") && !!document.querySelector(".amap-grid img[data-failed]")');
+  assert.equal(await tab.run('!!document.querySelector(".trip-map-cover")'), false);
   failTiles = false;
   await tab.send('Network.setCacheDisabled', { cacheDisabled: false });
 
@@ -498,6 +508,11 @@ try {
     })()`), '空调控制面板应覆盖到屏幕底部并为手势留出安全区，屏高 ' + height);
   }
   await tab.run('document.documentElement.style.removeProperty("--safe-bottom"); window.pauseMapKit = true');
+  await route('/charges/demo-charge-0');
+  await until('typeof window.finishMapKit === "function"');
+  assert.ok(await tab.run('!!document.querySelector(".trip-map-cover") && !document.querySelector(".record-station")'));
+  await tab.run('window.finishMapKit(); delete window.finishMapKit');
+  await until('!!document.querySelector(".apple-map-image")?.naturalWidth && !!document.querySelector(".record-station")');
   await route('/trips/demo-trip-0');
   await until('typeof window.finishMapKit === "function"');
   assert.equal(await tab.run('!!document.querySelector(".amap-route")'), false);

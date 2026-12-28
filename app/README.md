@@ -6,7 +6,7 @@ LeapMore 使用 React、TypeScript 和 Vite。Android 与 iOS 使用 Capacitor�
 
 [魔搭免上传部署](../README.md#魔搭免上传部署) · [打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend) · [直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
 
-0.2.3 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
+0.2.4 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
 
 ## 安装依赖和本地预览
 
@@ -94,5 +94,5 @@ LEAPMORE_OHOS_OPENSSL_DIR=/path/to/ohos-openssl pnpm native:harmony
 ## 构建选项
 
 - 应用版本来自 `app/package.json`。官方版本优先查阅官网的 [各平台安装包清单](https://leapmore.mirato66.cloud/downloads/latest.json)。官网暂不可用或清单无效时，应用检查 GitHub 的 `MiRaToo/LeapMore` 和 GitCode 的 `MiraRato/LeapMore`，按当前系统查找带 APK、IPA 或 HAP 的最新版本。自建版本可分别用 `VITE_RELEASE_REPOSITORY` 和 `VITE_GITCODE_RELEASE_REPOSITORY` 指定两个仓库。仓库值格式为 `所有者/仓库名`。
-- 用户在 App 中填写自己的零跑、HA 和高德授权。若 HA 只有内网 HTTP，使用新版 LeapToHA 的[局域网加密配对](../docs/backend-migration.md)。此方式要求 IPv4 直连。配合 LeapToHA 0.4.1 可使用可信虚拟组网的自定义网段。下面的构建选项用于限制网络访问，不会让新配对接受主机名。自定义构建可用 `LEAPMORE_ANDROID_HA_HTTP_HOST` 将明文连接白名单限定在一个指定的局域网 IPv4 或 `.local` 主机。iOS 可用 `LEAPMORE_IOS_HA_HTTP_HOST` 配置一个明确的 `.local` 主机。
+- 用户在 App 中填写自己的零跑、HA 和高德授权。若 HA 只有 HTTP，使用新版 LeapToHA 的[HTTP 加密配对](../docs/backend-migration.md)。填写手机访问的 IPv4、带方括号的 IPv6 地址或域名及端口。支持可信网络中的虚拟组网、端口映射和反向代理，仍受各平台的网络策略限制。自定义构建可用 `LEAPMORE_ANDROID_HA_HTTP_HOST` 将明文连接白名单限定在一个指定的局域网 IPv4 或 `.local` 主机。iOS 可用 `LEAPMORE_IOS_HA_HTTP_HOST` 配置一个明确的 `.local` 主机。
 - 发布构建使用默认的关闭 WebView 调试设置。车模由已授权车况接口按需获取，源码仓库只提供查看器代码、通用图标和演示数据。

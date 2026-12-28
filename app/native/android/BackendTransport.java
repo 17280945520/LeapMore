@@ -55,17 +55,34 @@ final class BackendTransport {
 
     // Check the unparsed string. URL parsers may accept octal or abbreviated IP addresses.
     static boolean isLANBase(String base) {
-        if (base == null || !base.startsWith("http://") || base.length() > 28) return false;
+        if (base == null || !base.startsWith("http://") || base.length() > 266) return false;
+        if (base.startsWith("http://[")) {
+            Matcher literal = Pattern.compile("http://\\[([0-9a-f:]{2,39})\\](?::([1-9][0-9]{0,4}))?").matcher(base);
+            if (!literal.matches() || !literal.group(1).contains(":") ||
+                literal.group(2) != null && Integer.parseInt(literal.group(2)) > 65535) return false;
+            try {
+                // A colon and the hex-only grammar above force a literal, never a DNS lookup.
+                java.net.InetAddress ip = java.net.InetAddress.getByName(literal.group(1));
+                return ip instanceof java.net.Inet6Address && !ip.isAnyLocalAddress() && !ip.isMulticastAddress();
+            } catch (java.net.UnknownHostException invalid) { return false; }
+        }
         String[] parts = base.substring(7).split(":", -1);
         if (parts.length > 2 || parts.length == 2 &&
                 (!parts[1].matches("[1-9][0-9]{0,4}") || Integer.parseInt(parts[1]) > 65535)) return false;
-        String[] ip = parts[0].split("\\.", -1);
-        if (ip.length != 4) return false;
-        for (String part : ip) {
+        if (parts[0].length() > 253) return false;
+        String[] labels = parts[0].split("\\.", -1);
+        if (labels[labels.length - 1].matches("[a-z].*")) {
+            for (String label : labels) {
+                if (!label.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) return false;
+            }
+            return true;
+        }
+        if (labels.length != 4) return false;
+        for (String part : labels) {
             if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) return false;
         }
-        int first = Integer.parseInt(ip[0]);
-        return first > 0 && first < 224 && first != 127 && !(first == 169 && ip[1].equals("254"));
+        int first = Integer.parseInt(labels[0]);
+        return first > 0 && first < 224;
     }
 
     private static String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }

@@ -45,14 +45,26 @@ const denied = '{"error":{"code":"forbidden"}}';
 const unavailable = '{"error":{"code":"unavailable"}}';
 
 function isLANBase(base: string): boolean {
-  if (typeof base !== 'string' || !base.startsWith('http://') || base.length > 28) return false;
+  if (typeof base !== 'string' || !base.startsWith('http://') || base.length > 266) return false;
+  if (base.startsWith('http://[')) {
+    const match = /^http:\/\/\[([0-9a-f:]{2,39})\](?::([1-9][0-9]{0,4}))?$/.exec(base);
+    if (!match || (match[2] && Number(match[2]) > 65535)) return false;
+    try {
+      const host = url.URL.parseURL(base).hostname.replace(/^\[|\]$/g, '');
+      return host === match[1] && !/^(?:::$|::ffff:|ff[0-9a-f]{2}:)/.test(host);
+    } catch { return false; }
+  }
   const parts = base.substring(7).split(':');
   if (parts.length > 2 || (parts.length === 2 &&
       (!/^[1-9][0-9]{0,4}$/.test(parts[1]) || Number(parts[1]) > 65535))) return false;
+  if (parts[0].length > 253) return false;
   const ip = parts[0].split('.');
+  if (/^[a-z]/.test(ip[ip.length - 1])) {
+    return ip.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  }
   if (ip.length !== 4 || !ip.every(value => /^(0|[1-9][0-9]{0,2})$/.test(value) && Number(value) <= 255)) return false;
   const first = Number(ip[0]);
-  return first > 0 && first < 224 && first !== 127 && !(first === 169 && ip[1] === '254');
+  return first > 0 && first < 224;
 }
 
 function decodePacket(value: string): Uint8Array {

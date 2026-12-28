@@ -46,7 +46,7 @@ final class Pairing: XCTestCase {
             if !connect.isHittable { app.swipeUp() }
             connect.tap()
             try label("Home Assistant").tap()
-            try label("局域网 HTTP").tap()
+            try label("HTTP 加密配对").tap()
             _ = try label("仅连接可信的 HA")
             let address = app.textFields.firstMatch
             XCTAssertTrue(address.waitForExistence(timeout: 12))
@@ -80,7 +80,7 @@ final class Pairing: XCTestCase {
         if lan && !view.isHittable { app.swipeUp() }
         view.tap()
         if lan {
-            _ = try label("使用局域网 HTTP？")
+            _ = try label("使用 HTTP 加密配对？")
             saveScreen("LAN consent")
             try label("确认并配对").tap()
             _ = try label("应用内加密")

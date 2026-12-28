@@ -103,13 +103,13 @@ async function run() {
   }
   await press('Home Assistant');
   const confirmLan = async () => {
-    await shows(phone, '使用局域网 HTTP？');
+    await shows(phone, '使用 HTTP 加密配对？');
     assert.equal(await phone.run('window.lanCount'), 0);
     await press('确认并配对');
   };
   if (lan) {
     await shows(phone, '授权 Home Assistant');
-    await press('局域网 HTTP');
+    await press('HTTP 加密配对');
     await shows(phone, '仅连接可信的 HA');
     await capture(phone, records ? 'lan-history-form' : 'lan-full-form');
     await input(phone, '#backend-address', fixtureAddress.slice('http://'.length));
@@ -119,7 +119,7 @@ async function run() {
     await shows(phone, '普通配对码不能用于 HTTP');
     await input(phone, '#backend-code', code);
     await press(submit);
-    await shows(phone, '使用局域网 HTTP？');
+    await shows(phone, '使用 HTTP 加密配对？');
     await capture(phone, records ? 'lan-history-warn' : 'lan-full-warn');
     await press('取消');
     assert.equal(await phone.run('window.lanCount'), 0);
@@ -127,6 +127,15 @@ async function run() {
     console.log('PASS local HTTP is opt-in, invalid short code and warning cancellation send no packets');
     if (recovery) {
       const local = 'http://' + new URL(fixtureAddress).hostname;
+      for (const entry of ['100.84.5.10:80', 'ha.proxy.test:80', '[fd00::10]:80']) {
+        await input(phone, '#backend-address', entry);
+        assert.ok(await phone.run('!document.body.innerText.includes("补上 :8123")'));
+        await press(submit);
+        await shows(phone, '使用 HTTP 加密配对？');
+        await shows(phone, 'http://' + entry.slice(0, -3));
+        await press('取消');
+        await until(phone, '!document.querySelector("dialog[open]")', 'cancel mapped endpoint');
+      }
       await input(phone, '#backend-address', local);
       await shows(phone, '补上 :8123');
       await press('补上 :8123');

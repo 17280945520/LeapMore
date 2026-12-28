@@ -144,18 +144,21 @@ async function verify(name, host) {
       [{...share,shareExpiresAt:1}], [{...share,shareExpiresAt:undefined}]]) {
       assert.deepEqual(await inspect(rows),{selected:false});
     }
-    for (const patch of [{accountScope:'backend:fixture:other'},{token:'x'.repeat(30)},{url:'http://127.0.0.1'}])
+    for (const patch of [{accountScope:'backend:fixture:other'},{token:'x'.repeat(30)},{url:'http://127.1'}])
       assert.deepEqual(await inspect([car],patch), {selected:false});
   }
   for (const host of ['10.0.0.0:1', '10.255.255.255:80', '172.16.0.1', '172.31.255.255:65535', '192.168.1.2:8123',
-    '100.64.0.1:8123', '100.127.255.254', '100.128.0.1', '172.15.255.255', '172.32.0.1', '192.169.0.1', '203.0.113.8']) {
+    '[::1]', '[fd00::10]:8123', '[2001:db8::3]:9080', '[fd7a:115c:a1e0::1]',
+    'ha.local', 'ha', 'localhost:8123', '127.0.0.1:8123', '169.254.0.1', 'ha-proxy.home.arpa:8888',
+    '100.84.5.10:80', '100.64.0.1:8123', '100.127.255.254', '100.128.0.1', '172.15.255.255', '172.32.0.1', '192.169.0.1', '203.0.113.8']) {
     assert.deepEqual(await run({ patch: { url: 'http://' + host } }), success);
   }
   for (const host of ['192.168.1.8/', '192.168.1.8:8123/', '192.168.1.8/path', '10.0.0.1?query', '10.0.0.1#',
     '10.0.0.1@public.example', 'u:p@10.0.0.1', '10.0.0.1\\@evil', '10.0.0.1%00', '10.0.0.01', '010.0.0.1',
     '10.0.0.1:', '10.0.0.1:080', '10.0.0.1:+1', '10.0.0.1:0', '10.0.0.1:65536', '10.0.0.1:8123\n',
-    '10.0.0.1 ', '10.0.0.256', '10.0.1', '10.1', '0xa.0.0.1', '167772161', '[::ffff:192.168.1.2]', '[::1]',
-    '169.254.0.1', '127.0.0.1', '0.1.2.3', '224.0.0.1', '255.255.255.255', 'ha.local']) {
+    '10.0.0.1 ', '10.0.0.256', '10.0.1', '10.1', '0xa.0.0.1', '167772161', '[::ffff:192.168.1.2]', '[::]', '[::ffff:7f00:1]', '[ff02::1]', '[1::2::3]', '[fe80::1%25en0]', '[fd00::1]:65536',
+    'ha.local@evil.test', 'ha..local', 'ha.local:65536', 'ha.local/path', '-ha.local', 'ha.0xff',
+    'x'.repeat(64) + '.test', 'localhost-', '0.1.2.3', '224.0.0.1', '255.255.255.255']) {
     assert.deepEqual(await run({ patch: { url: 'http://' + host }, count: 0 }), denied, name + ' ' + host);
   }
   for (const patch of [{ kind: 'server' }, { lan: false }, { lan: undefined }, { lan: 1 }, { lan: 'true' },
@@ -171,6 +174,11 @@ async function verify(name, host) {
       { token: token.replace('lmd1.', 'LmI1.') }, { lan: false }, { lan: null }, { lan: 'false' }, { lan: 0 }]) {
       assert.deepEqual(await run({ patch: { ...https, kind, ...change }, count: 0 }), denied);
     }
+  }
+  const ipv6 = 'https://[2001:db8::1]:9443';
+  for (const kind of ['ha', 'server']) {
+    assert.deepEqual(await run({patch:{ ...https, kind, url:ipv6 }, mockHTTPS:true, reads:kind === 'ha' ? 1 : 0,
+      haCredential: JSON.stringify({ origin: ipv6, access: haAccess }) }), success);
   }
   // HTTPS Home Assistant still requires its own OAuth authorization.
   assert.deepEqual(await run({ patch: https, count: 0, reads: 1 }),
@@ -338,7 +346,7 @@ async function verify(name, host) {
       ]) {
         assert.deepEqual(await run({probe:true, reply:() => ({...json({},status),allow,date})}), {error:{code}});
       }
-      for (const url of ['http://127.0.0.1:8123','https://192.168.1.8:8123','http://10.0.0.1@external.test','http://10.1.1.1/?code=abc']) {
+      for (const url of ['http://127.1:8123','https://192.168.1.8:8123','http://10.0.0.1@external.test','http://10.1.1.1/?code=abc']) {
         assert.deepEqual(await run({...probe,patch:{url},count:0}), {error:{code:'lan_address'}});
       }
       for (const [http, code] of [[307, 'lan_redirect'], [400, 'lan_rejected'], [404, 'lan_endpoint'], [405, 'lan_endpoint']]) {

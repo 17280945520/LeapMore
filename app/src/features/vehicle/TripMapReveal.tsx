@@ -4,7 +4,7 @@ const motionQuery = '(prefers-reduced-motion: reduce)';
 type Phase = 'waiting' | 'revealing' | 'ready' | 'unavailable';
 
 // Only the first viewport is gated. Later zooms, pans and live updates must
-// leave the track visible, even if the provider needs a replacement image.
+// leave the track or station visible while the provider replaces the image.
 export function useTripMapReveal(enabled: boolean, illustrated: boolean) {
   const [phase, setPhase] = useState<Phase>(enabled ? 'waiting' : 'ready');
   const onFrame = useCallback((available: boolean) => {
@@ -19,8 +19,7 @@ export function useTripMapReveal(enabled: boolean, illustrated: boolean) {
   useEffect(() => {
     if (phase === 'waiting') {
       if (illustrated) { onFrame(true); return; }
-      // A stalled provider must not hide the only copy of an offline trip.
-      // Show it statically, never start a drawing animation on a blank map.
+      // Keep the saved track or station available even if the provider stalls.
       const timer = window.setTimeout(() => onFrame(false), 12_000);
       return () => clearTimeout(timer);
     }
