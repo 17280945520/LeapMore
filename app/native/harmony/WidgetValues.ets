@@ -10,7 +10,6 @@ export class WidgetValues {
   simulated: boolean = false;
   canLocate: boolean = false;
   mapImage: string = '';
-  formImages?: Record<string, number>;
   reportTime: string = '';
   tireBars: string[] = [];
   tireAlert: boolean = false;
@@ -29,7 +28,7 @@ export class WidgetValues {
   locked: string = '—';
   inside: string = '—';
   odometer: string = '';
-  colorScheme: string = '';
+  colorScheme: string = 'system';
   lockAction: string = '解锁';
   climateOn: boolean = false;
   trunkOpen: boolean = false;
@@ -43,4 +42,19 @@ export class WidgetValues {
   directClimate: string = '';
   directTrunk: string = '';
   directFind: string = '';
+}
+
+// The host may restore a missing or outdated binding before the provider
+// publishes its first frame. Keep that state readable and non-interactive.
+export function decodeWidget(snapshot: string): WidgetValues {
+  if (snapshot) {
+    try {
+      const value = JSON.parse(snapshot) as WidgetValues;
+      if ([2, 3, 4].includes(value.dimension) && Array.isArray(value.fields) && Array.isArray(value.tireBars) &&
+          typeof value.range === 'string' && typeof value.vehicleName === 'string' &&
+          typeof value.canLock === 'boolean' && typeof value.canControl === 'boolean' &&
+          typeof value.canTrunk === 'boolean' && typeof value.canFind === 'boolean') return value;
+    } catch {}
+  }
+  return new WidgetValues();
 }

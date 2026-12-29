@@ -6,7 +6,7 @@ LeapMore 使用 React、TypeScript 和 Vite。Android 与 iOS 使用 Capacitor�
 
 [魔搭免上传部署](../README.md#魔搭免上传部署) · [打开模板](https://modelscope.cn/studios/Sumitt/leapmore-backend) · [直接复制创空间](https://modelscope.cn/studios/fork?target=Sumitt/leapmore-backend)
 
-0.2.4 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
+0.2.5 保留手机登录与旧版 HA 同步。[登录和记录切换](../docs/backend-migration.md)列出各模式的账号、权限和数据变化。[手机设置](../docs/backend-settings.md)说明记录和电量估算的来源。[蓝牙钥匙](../docs/backend-bluetooth.md)介绍配对权限、设备限制和故障诊断。
 
 ## 安装依赖和本地预览
 
@@ -64,7 +64,11 @@ iPhone 和 iPad 在所有受支持的系统版本上使用 UIKit 原生标签栏
 
 Android 默认使用轻量底栏，可在「我的 → 应用外观 → 底部导航」启用液态玻璃。设备会保留用户选择。鸿蒙使用轻量底栏。网页预览可在「我的 → 实验功能」切换玻璃效果。
 
+鸿蒙切换主标签和行程、充电记录时，只在底栏下方的内容层执行动画。回归时冷启动后首次打开「统计」和「我的」，再连续点按、左右滑动，检查文字和图表在整个动画中都没有盖住底栏或出现在手势区。进入详情页和返回时仍使用整页转场。
+
 使用 SideStore 导入 IPA 时选择「Keep App Extensions」，让主应用和小组件一起重签。安装后打开 LeapMore 同步一次车况，再添加小组件。使用 LiveContainer 可导入同一文件运行主应用，容器内的小组件无法注册到系统桌面。[LiveContainer 官方说明](https://github.com/LiveContainer/livecontainer.github.io/blob/main/docs/faq.md)
+
+回归桌面配色时，先在「我的 → 应用外观」选「跟随系统」，用演示车添加小、中、大号卡片。退出主应用后，依次切换系统浅色、深色、浅色，核对文字、按钮和大号位置区域。再分别固定应用浅色和深色，检查系统切换时全彩卡片是否保留手动选择。若系统支持桌面着色或透明效果，另查图标与文字是否清晰。旧版快照只记录了当时的实际配色，覆盖安装后需打开应用同步一次主题选项。
 
 ## 鸿蒙
 
@@ -78,6 +82,16 @@ LEAPMORE_OHOS_OPENSSL_DIR=/path/to/ohos-openssl pnpm native:harmony
 蓝牙钥匙使用与 iOS 一致的 VehicleSM 和 GmSSL 版本。同步脚本按 `scripts/ios-gmssl.rb` 中固定的版本号和 SHA-256 检查 `ios/App/` 或 `openharmony/` 下的 `gmssl-<版本号>.tar.gz`，缺失时下载并校验。定位、手机采集和蓝牙驱动的源码在 `native/harmony/`。请修改源码后再同步，生成的工程会被覆盖。
 
 在 DevEco Studio 打开生成的 `app/openharmony` 工程，安装模块依赖，以 release 模式构建 HAP。分发前从 `app/` 执行 `node scripts/harmony-release-paths.mjs /path/to/release.hap`，检查安装包是否带有构建机的个人目录路径。
+
+鸿蒙主窗口由 ArkWeb 绘制状态栏和手势区下方的背景。保留 `viewport-fit=cover` 和网页的安全区边距，系统栏使用透明底色。重建后分别在浅色和深色下查看车辆、记录、统计、我的、车辆位置及底部弹窗，检查背景是否连续，标题和按钮是否避开系统栏。使用 DevEco 窗口检查器核对 Web 组件实际高度，自动化工具返回的可点击区域会排除状态栏。
+
+用 DevEco SDK 的 `ark_disasm` 检查未混淆 HAP 内的卡片注册、三种尺寸、深浅色资源以及桌面和应用内预览的编译方法。可在 PATH 中配置工具，或在 macOS 的 `app/` 下执行以下命令。
+
+```sh
+DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk node tests/harmony-widget-package.mjs /path/to/release.hap
+```
+
+在模拟器上用演示车辆添加小、中、大号卡片。保留原卡片覆盖安装，核对续航、电量、车门和按钮是否同步变化。将应用退到后台，切换系统深浅色，再检查应用固定配色、系统特大字体、显示缩放和退出演示后的空状态。修改 `WidgetBody.ets` 时将响应式值直接从状态读取，或用单个对象字面量传给 `@Builder`。部分编译器会丢失组件自定义 getter，按值传给构建函数的参数也可能一直停在首帧。
 
 在 `app/` 运行 `node --experimental-strip-types --test tests/harmony-*.test.ts` 检查后台采集、蓝牙状态机和鸿蒙原生接口。默认使用模拟设备，指定 `LEAPMORE_TEST_NATIVE_CIPHER` 为本地测试用的 Node 原生模块绝对路径即可复用 C++ 适配器。还需在签名安装后检查熄屏采集、蓝牙权限及连接、桌面卡片和文件保存。实车验证前请准备实体钥匙。
 

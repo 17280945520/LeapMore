@@ -164,6 +164,23 @@ edit(entry + '/module.json5', source => source.includes('ohos.permission.KEEP_BA
 // hionic's npm installer does not support this pnpm workspace layout. Use the
 // pinned plugin sources and the registration points from their plugin.xml files.
 const capacitor = 'openharmony/capacitor';
+edit(capacitor + '/src/main/ets/components/MainPage.ets', source => {
+  // ArkWeb should expose the system theme without recoloring the page.
+  // Let the Web background extend behind the bars. The viewport's CSS
+  // safe-area insets keep controls clear, and the keyboard still resizes it.
+  const modifiers = [
+    ['.domStorageAccess(true)', '.darkMode(WebDarkMode.Auto)'],
+    ['.darkMode(WebDarkMode.Auto)', '.forceDarkAccess(false)'],
+    ['.keyboardAvoidMode(this.webKeyboardAvoidMode)',
+      '.expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])'],
+  ];
+  for (const [marker, modifier] of modifiers) {
+    if (source.includes(modifier)) continue;
+    if (!source.includes(marker)) throw new Error('Unsupported Harmony Web template, missing ' + marker);
+    source = source.replace(marker, '$&\n          ' + modifier);
+  }
+  return source;
+});
 installVehicleCipher(capacitor, entry);
 const plugins = [
   { name: 'filesystem', classpath: 'Filesystem', action: 'FilesystemAction' },

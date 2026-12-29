@@ -42,6 +42,7 @@ struct WidgetSnapshot: Decodable {
     var canLocate: Bool? = nil
     var mapImage: String? = nil
     var mapSource: String? = nil
+    var mapAutoScheme: String? = nil
     var canLock: Bool? = nil
     var canControl: Bool? = nil
     var canTrunk: Bool? = nil
@@ -49,6 +50,14 @@ struct WidgetSnapshot: Decodable {
     var directTarget: String? = nil
     var directActions: [String: String]? = nil
     var directFeedback: String? = nil
+
+    func usesDarkPalette(systemDark: Bool) -> Bool {
+        switch colorScheme {
+        case "dark": return true
+        case "light": return false
+        default: return systemDark
+        }
+    }
 
     func visibleFields(size: String) -> [WidgetField] {
         let selected = layouts?[size]?.fields?.compactMap(WidgetField.init(rawValue:))
@@ -201,6 +210,10 @@ struct WidgetSummaryStore {
             var shown = updated.value
             shown.upperScale = original.value.upperScale
             shown.layouts = original.value.layouts
+            shown.colorScheme = original.value.colorScheme
+            shown.mapImage = original.value.mapImage
+            shown.mapSource = original.value.mapSource
+            shown.mapAutoScheme = original.value.mapAutoScheme
             return WidgetReading(value: shown, at: updated.at, data: updated.data, issue: nil, cache: original.cache)
         } catch { return .missing(.unreadable) }
     }
@@ -210,7 +223,7 @@ struct WidgetSummaryStore {
     private func sameReport(_ previous: Data, _ incoming: Data) -> Bool {
         guard var old = try? JSONSerialization.jsonObject(with: previous) as? [String: Any],
               var new = try? JSONSerialization.jsonObject(with: incoming) as? [String: Any] else { return false }
-        for key in ["upperScale", "layouts"] {
+        for key in ["upperScale", "layouts", "colorScheme", "mapImage", "mapSource", "mapAutoScheme"] {
             old.removeValue(forKey: key)
             new.removeValue(forKey: key)
         }

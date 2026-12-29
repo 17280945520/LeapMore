@@ -49,6 +49,43 @@ async function car(name) {
   await match('显示模式');
 }
 const photo = 'document.querySelector(".vehicle-scene .static3d")?.src.startsWith("data:image/")';
+const scale = () => b.run('document.querySelector("#vehicle-scale").valueAsNumber');
+const photoScale = () => b.run('(() => { const img = document.querySelector(".vehicle-scene img.static3d"); return img.getBoundingClientRect().width / img.offsetWidth })()');
+async function dragScale(percent) {
+  const { x, y, end } = await b.run(`(() => {
+    const input = document.querySelector('#vehicle-scale');
+    input.scrollIntoView({ block:'nearest' });
+    const box = input.getBoundingClientRect();
+    return { x:box.x + box.width / 2, y:box.y + box.height / 2, end:${percent} === +input.max ? box.right - 1 : box.left + 1 };
+  })()`);
+  await b.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await b.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: end, y }] });
+  await b.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await check('document.querySelector("#vehicle-scale")?.valueAsNumber === ' + percent, '触摸调整缩放 ' + percent);
+}
+async function compactPhoto() {
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 1, mobile: true });
+  await check('document.querySelector(".vehicle-scene img[data-landscape]")?.naturalWidth > 0', '本地示例车图');
+  const geometry = () => b.run(`(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const reset = box('.vehicle-scale button');
+    return { top: box('#vehicle-scale').top, preview: box('.appearance-preview').height,
+      right: reset.right - box('.appearance-sheet .seg').right, target: Math.min(reset.width, reset.height) };
+  })()`);
+  await wait(250);
+  const before = await geometry();
+  assert.ok(before.target >= 44 && Math.abs(before.right) < 1, '复位按钮与显示模式右边缘对齐');
+  for (const value of [70, 120]) {
+    await dragScale(value);
+    await wait(150);
+    assert.deepEqual(await geometry(), before, '调整比例时预览高度和滑杆位置保持稳定');
+    assert.ok(Math.abs(await photoScale() - value / 100) < .01);
+    await shot('compact-photo-' + value);
+  }
+  await b.click('button[aria-label="恢复默认缩放"]');
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  console.log('PASS 320 × 568 下车图缩放、预览高度、按钮对齐和触控尺寸');
+}
 const ready = () => check('!!document.querySelector(".vehicle-scene [data-model-status=full] canvas.imported-model")', '本机车模未渲染', 25000);
 try {
   await b.send('Storage.clearDataForOrigin', { origin: new URL(origin).origin, storageTypes: 'local_storage,indexeddb' });
@@ -73,19 +110,44 @@ try {
   await match('已设为本车图片');
   await check(photo, '导入的照片未显示');
   await shot('import-photo');
+  assert.equal(await scale(), 100);
+  await dragScale(70);
+  assert.ok(Math.abs(await photoScale() - .7) < .01);
+  await click('3D 车模');
+  assert.equal(await scale(), 100);
+  await dragScale(120);
+  await click('2D 车图');
+  assert.equal(await scale(), 70);
+  await route('/home');
+  await check(photo, '首页显示本机车图');
+  assert.ok(Math.abs(await photoScale() - .7) < .01);
+  await route('/appearance');
+  await match('显示模式');
   await click('自动获取', '[aria-label="2D 图片来源"] button');
   await check('!(' + photo + ')', '切回原图');
   await click('本机图片');
   await check(photo, '重新选择本机图片');
   await b.reload();
   await check(photo, '刷新后本机图片仍可用');
+  assert.equal(await scale(), 70);
   await load('导入 2D 图片', 'README.md');
   await match('请选择 JPG');
   assert.equal(await b.run(photo), true);
   await car('我的 C10');
+  assert.equal(await scale(), 100);
+  await compactPhoto();
   assert.equal(await b.run('!!document.querySelector("[aria-label=删除导入的图片]")'), false);
   await car('家里的 B10');
   await check(photo, '按车辆隔离本机照片');
+  assert.equal(await scale(), 70);
+  await b.click('button[aria-label="恢复默认缩放"]');
+  assert.equal(await scale(), 100);
+  assert.ok(Math.abs(await photoScale() - 1) < .01);
+  await click('3D 车模');
+  assert.equal(await scale(), 120);
+  await b.click('button[aria-label="恢复默认缩放"]');
+  await click('2D 车图');
+  console.log('PASS 触摸调整缩放、首页同步、按车和模式保存、重载和恢复默认');
   await b.click('[aria-label="删除导入的图片"]');
   await click('删除', 'dialog[open] button');
   await match('已删除导入文件');
@@ -105,10 +167,13 @@ try {
     assert.equal(await b.run('document.querySelector(".appearance-panel-heading .tiny").innerText.includes('
       + JSON.stringify(manifest.modelParam.carType) + ')'), true);
     await shot('import-car');
+    await b.run('void (window.localModelCanvas = document.querySelector("canvas.imported-model"))');
+    await dragScale(120);
+    assert.equal(await b.run('window.localModelCanvas === document.querySelector("canvas.imported-model")'), true);
+    await b.click('button[aria-label="恢复默认缩放"]');
     await b.click('summary.scene-heading');
     const contrast = await b.run('getComputedStyle(document.querySelector(".appearance-preview .hud .iconbtn.glass")).color');
     assert.equal(contrast, 'rgb(34, 52, 75)');
-    await b.run('void (window.localModelCanvas = document.querySelector("canvas.imported-model"))');
     for (const [label, id] of [['花海', 'spring'], ['沙滩', 'summer'], ['影棚', 'studio'], ['稻田', 'autumn'], ['雪地', 'winter'], ['极光', 'aurora']]) {
       await click(label, '.scene-picker button');
       await check('document.querySelector(".imported-backdrop")?.dataset.scene === ' + JSON.stringify(id), label);

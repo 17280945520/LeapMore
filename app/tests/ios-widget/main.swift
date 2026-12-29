@@ -54,6 +54,25 @@ let chosen = widget.read()
 precondition(chosen.at == now && chosen.value.directFeedback == "已确认")
 precondition(chosen.value.visibleFields(size: "small") == [.temperature, .doors])
 precondition(chosen.value.visibleFields(size: "large").isEmpty)
+for mode in ["system", "dark", "light", "system"] {
+    var fields = try JSONSerialization.jsonObject(with: reordered) as! [String: Any]
+    fields["colorScheme"] = mode
+    fields["mapImage"] = mode + "-map"
+    fields["mapSource"] = "mock"
+    fields["mapAutoScheme"] = "light"
+    try app.publish(JSONSerialization.data(withJSONObject: fields), at: now.addingTimeInterval(910))
+    let frame = widget.read()
+    precondition(frame.at == now && !frame.isFresh(at: now.addingTimeInterval(910)))
+    precondition(frame.value.directFeedback == "已确认" && frame.value.colorScheme == mode)
+    precondition(frame.value.mapImage == mode + "-map" && frame.value.mapSource == "mock")
+    precondition(frame.value.mapAutoScheme == "light")
+    for dark in [false, true, false] {
+        precondition(frame.value.usesDarkPalette(systemDark: dark) == (mode == "system" ? dark : mode == "dark"))
+    }
+}
+precondition(WidgetSnapshot().usesDarkPalette(systemDark: true))
+precondition(!WidgetSnapshot(colorScheme: "unknown").usesDarkPalette(systemDark: false))
+print("PASS system and fixed widget palettes, map replacement, feedback and expiry")
 var authorised = chosen.value
 authorised.odometer = "12,345 km"
 precondition(authorised.visibleFields(size: "small") == [.temperature, .mileage, .doors])

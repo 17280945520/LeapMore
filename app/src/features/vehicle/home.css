@@ -9,6 +9,11 @@
   --trim: clamp(0px, (var(--stage-height) + var(--sw) * .5 + 277px + var(--nav-bottom) - var(--app-height)) * .55, 18px);
   display: flex; flex-direction: column; min-height: calc(var(--app-height) - 76px - var(--nav-bottom));
 }
+/* The name button extends 11px above the title. Keep its entire hit area
+   below the Harmony status bar when ArkWeb draws behind it. */
+html[data-platform="openharmony"] .home {
+  --page-top: max(32px, calc(var(--safe-top) + 12px));
+}
 html[data-theme="dark"] .home {
   --disc: #263544;
   --float: #19232de8;
@@ -142,18 +147,31 @@ html[data-platform=android] .home-model[data-model-status=full]::before {
 }
 [data-night-sky] .home-model { --bar-edge: #0d1728; }
 .home-model .c3d-loader { inset: 40% 0 14%; }
-.home-model img[data-landscape] {
+.vehicle-scene img.static3d:not([data-landscape]), .home-model .model-landscape picture { transform: scale(var(--model-scale, 1)); }
+.home-model img.static3d:not([data-landscape]) { transform-origin: 50% 72%; }
+.vehicle-scene .c3d-stage[data-model-status="2d"] { background: #e8eff5; }
+/* Android WebView clips border images on img. Extend the bundled scenery
+   on its picture instead, leaving the home fade fixed to the viewport. */
+.model-landscape { position: absolute; inset: 0; overflow: hidden; }
+.model-landscape picture {
+  display: block; position: absolute; border-image-slice: 8;
+  border-image-outset: 50vh 30vw; border-image-width: calc(50vh + 2px) calc(30vw + 2px);
+  transform-origin: 50% 63%;
+}
+.home-model .model-landscape picture { inset: 0; width: 100%; height: 100%; }
+.home-model .model-landscape {
   -webkit-mask-image: linear-gradient(transparent, black 40% 80%, transparent 100%);
   mask-image: linear-gradient(transparent, black 40% 80%, transparent 100%);
 }
 /* The prototype's day/night frames include more sky than the square paint previews. */
-.home-model img.static3d[data-prototype] { width: 142%; left: -21%; object-fit: cover; object-position: 50% 23%; }
-.vehicle-scene .c3d-stage img.static3d[data-prototype] {
-  width: 142%; margin-left: -21%; object-fit: cover; object-position: 50% 44%; padding: 0;
+.home-model .model-landscape picture[data-prototype] { width: 142%; left: -21%; }
+.home-model picture[data-prototype] img.static3d { object-fit: cover; object-position: 50% 23%; }
+.vehicle-scene .c3d-stage .model-landscape picture[data-prototype] {
+  width: min(142%, 81dvh); transform-origin: 50% 48%;
+  transform: translate(-50%, -48%) scale(var(--model-scale, 1));
 }
-[data-night-sky] .vehicle-scene img.static3d[data-prototype] { filter: none; }
-[data-night-sky] img[data-landscape] { filter: brightness(.63) saturate(.85); }
-[data-night-sky] .home-model img[data-landscape] {
+[data-night-sky] .model-landscape picture:not([data-prototype]) { filter: brightness(.63) saturate(.85); }
+[data-night-sky] .home-model .model-landscape {
   -webkit-mask-image: linear-gradient(transparent 28%, black 52% 81%, transparent);
   mask-image: linear-gradient(transparent 28%, black 52% 81%, transparent);
 }
@@ -346,12 +364,12 @@ html[data-theme=dark] .demo-roads:not(:where([data-widget-theme=light] *, .amap-
 /* Keep room for all three lines above the car on shorter displays. */
 @media (max-height: 740px) {
   .hero:not([data-basic-state]) {
-    --stage-height: calc(var(--sw) * .42 + var(--page-top) + 89px);
+    --stage-height: calc(var(--sw) * .42 + var(--page-top) + 89px + var(--model-extra, 0px));
     --model-top: calc(var(--stage-height) - var(--sw) * .86);
     --action-space: 80px;
   }
   .hero-title > .name { font-size: 20px; }
-  .home-model img.static3d[data-landscape]:not([data-prototype]) { top: 9px; }
+  .home-model .model-landscape picture:not([data-prototype]) { top: calc(9px - var(--model-extra, 0px) * .5); }
   .hero-actions .act { gap: 4px; }
   .hero-actions .act .circ { width: 48px; height: 48px; }
 }

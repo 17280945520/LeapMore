@@ -22,7 +22,7 @@ function installWidgetFixture() {
     car: { accessToken: 'fixture'.repeat(12), hkdfKeyHex: 'ab'.repeat(16), expiresAt }, deviceId: 'fixture', vehicles: [car],
   };
   const vault = new Map([['leapmotor-session', JSON.stringify(session)]]);
-  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: car.id, source: 'off', theme: 'light' })) {
+  for (const [key, value] of Object.entries({ mode: 'cloud', activeVehicle: car.id, source: 'off', theme: stage === 'logout' ? 'light' : 'system' })) {
     localStorage.setItem('leapmore.' + key, JSON.stringify(value));
   }
   const listeners = new Map();
@@ -168,6 +168,12 @@ try {
   await until(resync + '?.disabled === false');
   await checkCompactPage();
   assert.equal(retried.summary.simulated, false);
+  assert.equal(retried.summary.colorScheme, 'system');
+  for (const value of ['dark', 'light']) {
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+    await until('document.documentElement.dataset.theme === ' + JSON.stringify(value));
+    assert.equal(await run('widgetTest.summary().colorScheme'), 'system');
+  }
   assert.equal(await run('widgetTest.clears'), 0);
 
   const count = await run('widgetTest.updates.length');
@@ -258,6 +264,7 @@ try {
   await run('sessionStorage.setItem("widget-stage", "logout")');
   await page.reload();
   await until('widgetTest.summary()?.soc === "73%"');
+  assert.equal(await run('widgetTest.summary().colorScheme'), 'light');
   await run('location.hash = "/mine"');
   await until('!!document.querySelector(".logout-action")');
   assert.equal(await run('widgetTest.clears'), 0);

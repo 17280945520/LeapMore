@@ -3,6 +3,15 @@ import SwiftUI
 import WidgetKit
 import UIKit
 
+private extension EnvironmentValues {
+    var leapWidgetFullColor: Bool {
+        if #available(iOS 16.0, iOSApplicationExtension 16.0, *) {
+            return widgetRenderingMode == .fullColor && showsWidgetContainerBackground
+        }
+        return true
+    }
+}
+
 struct VehicleEntry: TimelineEntry {
     let date: Date
     let reading: WidgetReading
@@ -55,10 +64,12 @@ struct CardContent: View {
     private var chipLabel: CGFloat { min(detailLabel, max(8, detailValue * 0.84)) }
     private var labelSize: CGFloat { min(12, layout.label * max(1, fontScale)) }
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.leapWidgetFullColor) private var fullColor
+    private var systemStyled: Bool { !preview && !fullColor }
     private var item: WidgetSnapshot { entry.value }
     private var small: Bool { family == .systemSmall }
     private var large: Bool { family == .systemLarge }
-    private var dark: Bool { item.colorScheme.map { $0 == "dark" } ?? (scheme == .dark) }
+    private var dark: Bool { item.usesDarkPalette(systemDark: scheme == .dark) }
     private var background: Color { color("surface") }
     private var ink: Color { color("ink") }
     private var muted: Color { color("muted") }
@@ -74,7 +85,18 @@ struct CardContent: View {
     }
 
     private func color(_ role: String) -> Color {
-        Color("widget_" + role + (dark ? "_dark" : "_light"))
+        // WidgetKit recolors opaque layers together in tinted and clear modes.
+        // Let the system supply the backdrop and separate badges by opacity.
+        if systemStyled {
+            switch role {
+            case "overview": return .clear
+            case "surface", "tile": return .primary.opacity(0.09)
+            case "selected": return .primary.opacity(0.18)
+            case "muted": return .primary.opacity(0.94)
+            default: return .primary
+            }
+        }
+        return Color("widget_" + role + (dark ? "_dark" : "_light"))
     }
 
     private func icon(_ name: String, size: CGFloat) -> some View {
@@ -87,6 +109,10 @@ struct CardContent: View {
         let badge = icon(iconName, size: layout.icon * buttonScale)
             .frame(width: layout.badge * buttonScale, height: layout.badge * buttonScale)
             .background(active ? selected : color("tile"), in: Circle())
+            .overlay {
+                // System tint removes the green state indicator.
+                if systemStyled && active { Circle().strokeBorder(ink, lineWidth: 1.5) }
+            }
         if small {
             HStack(spacing: 3) { badge; Text(title) }
         } else {
@@ -251,6 +277,7 @@ struct CardContent: View {
                     Image(uiImage: map).renderingMode(.original).resizable()
                         .frame(width: map.size.width * scale, height: map.size.height * scale)
                         .offset(x: x - px * scale, y: y - py * scale)
+                        .opacity(dark && item.mapAutoScheme == "light" ? 0.55 : 1)
                 } else if example {
                     Image(dark ? "widget_roads_dark" : "widget_roads_light")
                         .renderingMode(.original).resizable().scaledToFill().frame(width: w, height: h)
@@ -260,10 +287,11 @@ struct CardContent: View {
                 LinearGradient(colors: [base, base.opacity(0)], startPoint: UnitPoint(x: 0.5, y: 0.26),
                                endPoint: UnitPoint(x: 0.5, y: 0.57)).frame(width: w, height: h)
                 if example && map == nil {
+                    let pin = Color(red: 0.27, green: 0.47, blue: 0.64)
                     icon("car", size: 15).foregroundStyle(.white)
-                        .frame(width: 24, height: 24).background(Color(red: 0.27, green: 0.47, blue: 0.64), in: Circle())
+                        .frame(width: 24, height: 24).background(pin, in: Circle())
                         .overlay(Circle().stroke(.white, lineWidth: 1.2))
-                        .padding(5).background(.blue.opacity(0.15), in: Circle())
+                        .padding(5).background(pin.opacity(0.18), in: Circle())
                         .position(x: x, y: y)
                 }
             }.frame(width: w, height: h, alignment: .topLeading).clipped().accessibilityHidden(true)
@@ -274,6 +302,7 @@ struct CardContent: View {
         let example = item.simulated == true
         let label = VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
+                if systemStyled { Image(systemName: "mappin.circle.fill") }
                 Text(example ? "世纪公园" : item.mapSource ?? "车辆位置").font(.system(size: 11, weight: .semibold))
                 Image(systemName: "chevron.right").font(.system(size: 8))
             }
@@ -354,7 +383,7 @@ struct CardContent: View {
                     distance(item.range ?? "—")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if let art, !small, width - 2 * layout.contentSide >= 232 {
+            if !systemStyled, let art, !small, width - 2 * layout.contentSide >= 232 {
                 carImage(art).frame(width: bodyWidth * 0.27 * upperScale)
             }
             chargeReading.frame(width: bodyWidth * (small ? 0.43 : width < 260 ? 0.34 : 0.29), alignment: .trailing)
@@ -475,11 +504,11 @@ struct CardContent: View {
             .padding(.bottom, bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if large && item.canLocate == true { mapBackground(mapImage) }
+                if !systemStyled && large && item.canLocate == true { mapBackground(mapImage) }
             }
             .background(color("overview")).clipped()
             actions.padding(.horizontal, layout.side)
-                .background(background).layoutPriority(1)
+                .background(systemStyled ? Color.clear : background).layoutPriority(1)
         }
     }
 

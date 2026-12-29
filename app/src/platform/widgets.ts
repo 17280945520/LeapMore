@@ -31,7 +31,8 @@ interface DesktopState {
   inside: string;
   locked: string;
   odometer: string;
-  colorScheme: 'light' | 'dark';
+  colorScheme: 'system' | 'light' | 'dark';
+  mapAutoScheme?: 'light' | 'dark';
   climateOn: boolean;
   trunkOpen: boolean;
   lockAction: string;

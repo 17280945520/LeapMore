@@ -8,6 +8,9 @@ import { zipSync, strToU8 } from 'fflate';
 import { browser } from './cdp.mjs';
 
 const base = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
+// A cold /@vite/client navigation may serve index.html and initialise the
+// web runtime before the native bridge stub. Open a static same-origin file.
+const viewerHost = new URL('/viewer/isolated.js', base).href;
 const pack = files => Buffer.from(zipSync(files)).toString('base64');
 const h5 = pack({
   'index.js': strToU8(`window.newInit = async () => {
@@ -94,7 +97,7 @@ async function exercise(platform, id, h5, src, restart, modelParam) {
 }
 
 for (const platform of ['ios', 'android', 'openharmony']) {
-  const tab = await browser(new URL('/@vite/client', base).href);
+  const tab = await browser(viewerHost);
   try {
     await tab.send('Page.bringToFront');
     const id = 'native-model-' + crypto.randomUUID();
@@ -137,7 +140,7 @@ if (process.argv.includes('--full')) {
   const models = [['C10', 2026, '605激光雷达版', 2, join(root,'C10_2026')]];
   if (process.env.LEAPMORE_B10_MODEL_DIR) models.push(['B10', 2025, '510悦享版', 5, process.env.LEAPMORE_B10_MODEL_DIR]);
   for (const [carType,year,carTypeCode,colorCode,folder] of models) {
-    const tab = await browser(new URL('/viewer/isolated.js', base).href, 390, 844);
+    const tab = await browser(viewerHost, 390, 844);
     const id = 'harmony-full-' + crypto.randomUUID();
     try {
       await tab.send('Page.bringToFront');

@@ -28,6 +28,7 @@ function NativePageRouter({ children }: { children: ReactNode }) {
   const [page, setPage] = useState(() => ({ action: history.action, location: history.location }));
   useLayoutEffect(() => {
     const root = document.documentElement;
+    const harmony = Capacitor.getPlatform() === 'openharmony';
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     let current = history.location;
     let active: Pick<ViewTransition, 'skipTransition'> | undefined;
@@ -49,7 +50,9 @@ function NativePageRouter({ children }: { children: ReactNode }) {
         current = next.location;
         setPage(next);
       };
-      if (!motion || reduce.matches || document.hidden ||
+      // ArkWeb paints document snapshots above the live tab bar and its fade.
+      // Let Screen animate the content in place, below both layers.
+      if (!motion || (harmony && motion.startsWith('tab-')) || reduce.matches || document.hidden ||
           document.querySelector('dialog[open], .tab-swipe-active, .swipe-back-previewing')) {
         startTransition(commit);
         return;

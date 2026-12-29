@@ -8,6 +8,11 @@
 }
 .location-map { position: absolute; inset: 0; z-index: -1; }
 .location-map .amap-view { border-radius: 0; --map-control-opacity: .96; }
+/* The demo illustration is centered between the header and the action card.
+   Extend it by at least that shift so it still reaches the gesture area. */
+html[data-platform="openharmony"] .location-page .illustrated-map {
+  inset-block: min(-12%, calc(50% - var(--map-bottom) - var(--map-visible-height) / 2 - 1px));
+}
 .location-window { min-height: 0; pointer-events: none; }
 .location-map-empty { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; color: var(--text2); text-align: center; }
 .app-screen .location-bar {

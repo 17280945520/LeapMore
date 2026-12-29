@@ -1,5 +1,5 @@
 // App wrapper revision. Keep view.html in sync without modifying the model SDK.
-const WRAPPER_VERSION = 46;
+const WRAPPER_VERSION = 47;
 const q = new URLSearchParams(window.viewerParams||location.search);
 const year = q.get("year");
 let homeView = q.has('home');
@@ -142,10 +142,10 @@ function frameHomeSky(){
   }
   const pad=v.viewportSetter?.__cur_offset__||0;
   const height=innerHeight+pad, base=innerWidth+pad;
-  homeLens??={zoom:camera.zoom};
+  homeLens??={zoom:camera.zoom,pan:0};
   camera.zoom=homeLens.zoom*base/height;
   const shift=(height-base)/2+.13*innerWidth;
-  camera.setViewOffset(innerWidth,height,0,-shift,innerWidth,height);
+  camera.setViewOffset(innerWidth,height,homeLens.pan*innerWidth/2,-shift,innerWidth,height);
 }
 const images=new Map(), originals=new WeakMap();
 // Night environment. Coordinates here are in panorama pixels.
@@ -922,16 +922,18 @@ function projectTires(){
 }
 function cameraState(c){return {theta:c.getAzimuthalAngle?.(),phi:c.getPolarAngle?.(),radius:c.getDistance?.()||window.viewer?.camera?.position?.distanceTo?.(c.target)||radius,target:c.target?.clone?.(),enabled:c.enabled};}
 function cameraAt(c,s){if(Number.isFinite(s.theta))c.setThetaImmediately?.(s.theta);if(Number.isFinite(s.phi))c.setPhiImmediately?.(s.phi);c.setRadiusImmediately?.(s.radius);if(s.target)c.target?.copy?.(s.target);c.update?.();}
-function projectedCarScale(camera,xLimit,yLimit){
-  const box=carBounds();if(!box)return 1;
+function projectedCarFrame(camera,xLimit,yLimit){
+  const box=carBounds();if(!box)return {scale:1,center:0};
   camera.updateMatrixWorld();
-  let scale=0;
+  let scale=0,left=Infinity,right=-Infinity;
   for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
     const point=box.min.clone().set(x,y,z).project(camera);
+    const xInFrame=point.x+(homeLens?.pan??0);
     const yInFrame=homeLens?(point.y+camera.projectionMatrix.elements[9])*homeLens.zoom/camera.zoom:point.y;
-    scale=Math.max(scale,Math.abs(point.x)/xLimit,Math.abs(yInFrame)/yLimit);
+    left=Math.min(left,xInFrame);right=Math.max(right,xInFrame);
+    scale=Math.max(scale,Math.abs(xInFrame)/xLimit,Math.abs(yInFrame)/yLimit);
   }
-  return Number.isFinite(scale)&&scale>0?scale:1;
+  return Number.isFinite(scale)&&scale>0?{scale,center:(left+right)/2}:{scale:1,center:0};
 }
 function fitPreviewCamera(){
   const v=window.viewer,c=v?.controls;
@@ -943,14 +945,28 @@ function fitPreviewCamera(){
   }
   // 车身边缘随车型和取景宽高比变化，两次投影为左右与顶部留出余量。
   for(let i=0;i<2;i++){
-    const scale=projectedCarScale(v.camera,editing ? .94 : homeView ? .91 : .78,editing ? .79 : homeView ? .65 : .63);
+    const {scale}=projectedCarFrame(v.camera,editing ? .94 : homeView ? .91 : .78,editing ? .79 : homeView ? .65 : .63);
     if(Math.abs(scale-1)<.04)break;
     radius=bound(radius*scale,editing ? (c.minDistance??7) : homeView ? 8 : 9.75,homeView?22:28);
     c.setRadiusImmediately(radius);commitCamera(c);
   }
 }
-let defaultOrbit=null, orbitZoom=1, orbitFrame=0, motionIdle=0;
+let defaultOrbit=null, orbitZoom=1, preferredZoom=1, orbitFrame=0, motionIdle=0;
 const surfaceOrbits=new Map();
+const maxScalePercent=120;
+function setModelScale(percent){
+  // Orbit zoom is a distance multiplier. Keep the fitted radius and the current angles.
+  const zoom=100/bound(percent,70,maxScalePercent);
+  if(zoom===preferredZoom)return;
+  preferredZoom=zoom;
+  for(const memory of surfaceOrbits.values())memory.zoom=zoom;
+  const v=window.viewer,c=v?.controls;
+  if(!c||!defaultOrbit||configuredSurface==='wrap'||savedView)return;
+  stopOrbit();
+  orbitZoom=zoom;
+  if(released&&canDraw())markMoving();
+  placeOrbit(v,c,cameraState(c));
+}
 function configureCamera(){
   const controls=window.viewer?.controls;
   if(!controls)return;
@@ -969,12 +985,11 @@ function configureCamera(){
   const view=cameraState(controls);
   if(view.phi>controls.maxPolarAngle)cameraAt(controls,{...view,phi:controls.maxPolarAngle});
   if(homeView||appearanceView)fitPreviewCamera();
-  defaultOrbit=cameraState(controls);orbitZoom=1;
+  defaultOrbit=cameraState(controls);
   const memory=surfaceOrbits.get(configuredSurface);
-  if(memory){
-    orbitZoom=memory.zoom;
-    placeOrbit(window.viewer,controls,{...defaultOrbit,theta:memory.view.theta,phi:memory.view.phi});
-  }
+  orbitZoom=memory?.zoom??(configuredSurface==='wrap'?1:preferredZoom);
+  if(memory||orbitZoom!==1)placeOrbit(window.viewer,controls,memory?
+    {...defaultOrbit,theta:memory.view.theta,phi:memory.view.phi}:defaultOrbit);
 }
 function scheduleSurface(){
   if(!shared||!released||desiredSurface===configuredSurface)return;
@@ -991,7 +1006,12 @@ function placeOrbit(v,c,view){
   if(homeView){
     cameraAt(c,next);
     // 俯视时车身投影会变长，先留出完整取景，再应用缩放比例。
-    fit*=Math.max(1,projectedCarScale(v.camera,.92,.78));
+    const {scale,center}=projectedCarFrame(v.camera,.92,.78);
+    fit*=Math.max(1,scale);
+    // At a three-quarter angle the nearer bumper projects farther than the rear.
+    // Ease the framing toward the projected center as the saved car size grows.
+    const pan=center*Math.max(0,100/Math.max(preferredZoom,orbitZoom)-100)/(maxScalePercent-100);
+    if(homeLens&&homeLens.pan!==pan){homeLens.pan=pan;frameHomeSky();}
   }
   const distance=bound(fit*orbitZoom,min,max);
   if(!homeView||Math.abs(distance-base)>.01)cameraAt(c,{...next,radius:distance});
@@ -1038,6 +1058,10 @@ function resetOrbit(animate,face){
   const v=window.viewer,c=v?.controls;
   if(!released||!c||!defaultOrbit||savedView||!canDraw())return;
   const end={...defaultOrbit},start=cameraState(c),zoom=orbitZoom;
+  if(configuredSurface!=='wrap'&&preferredZoom!==1){
+    const {min,max}=orbitDistanceLimits(c);
+    end.radius=bound(defaultOrbit.radius*preferredZoom,min,max);
+  }
   if(face){
     const bounds=carBounds(),frame=bounds&&wrapFrame(face,bounds);
     if(!appearanceView||!frame)return;
@@ -1047,13 +1071,18 @@ function resetOrbit(animate,face){
     if(configuredSurface==='wrap'){
       cameraAt(c,end);
       const {min,max}=orbitDistanceLimits(c);
-      end.radius=bound(end.radius*projectedCarScale(v.camera,.93,.79),min,max);
+      end.radius=bound(end.radius*projectedCarFrame(v.camera,.93,.79).scale,min,max);
       cameraAt(c,start);
     }
   }
   const turn=Math.atan2(Math.sin(end.theta-start.theta),Math.cos(end.theta-start.theta));
   const tilt=end.phi-start.phi;
-  function finish(){orbitFrame=0;orbitZoom=end.radius/defaultOrbit.radius;cameraAt(c,end);redraw();schedulePreview();}
+  function finish(){
+    orbitFrame=0;orbitZoom=end.radius/defaultOrbit.radius;
+    if(homeView&&preferredZoom<1)placeOrbit(v,c,end);
+    else{cameraAt(c,end);redraw();}
+    schedulePreview();
+  }
   if(!animate||reduced?.matches||Math.abs(turn)+Math.abs(tilt)+Math.abs(end.radius-start.radius)<.01){finish();return;}
   markMoving(315);
   const began=performance.now();
@@ -1205,7 +1234,12 @@ window.addEventListener('resize',()=>{
     tireResizeFrame=0;
     syncMotion();
     if(savedView&&canDraw()){frameHomeSky();setTireView(tireView,true);}
-    else if(shared&&released&&canDraw()){frameHomeSky();scheduleSurface();redraw();}
+    else if(shared&&released&&canDraw()){
+      // Opening or closing the settings panel changes the preview's aspect ratio.
+      if(configuredSurface==='appearance'&&desiredSurface===configuredSurface){
+        stopOrbit();configureCamera();schedulePreview();
+      }else{frameHomeSky();scheduleSurface();redraw();}
+    }
   });
 });
 if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{inView=entries.some(e=>e.isIntersecting);syncMotion()}).observe(document.documentElement);
@@ -1387,6 +1421,8 @@ window.addEventListener("message",ev=>{
       if(savedView)finishTireView(window.viewer.controls);
     }
     desiredSurface=d.view;scheduleSurface();syncMotion();
+  }else if(d.t==='model-scale'&&appViewer&&shared&&Number.isFinite(d.percent)){
+    setModelScale(d.percent);
   }else if(d.t==='motion'&&appViewer&&Number.isInteger(d.level)&&d.level>=0&&d.level<=20){
     driveLevel=d.level;syncMotion();
   }else if(d.t==='tire-view'&&shared&&appViewer&&Number.isSafeInteger(d.id)){

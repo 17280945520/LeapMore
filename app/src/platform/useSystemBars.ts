@@ -13,8 +13,8 @@ function statusBackground(path: string, scene: string, dark: boolean, surface: s
   return scene === 'studio' ? '#e9edf2' : '#cfdae8';
 }
 
-// Match .app-dialog::backdrop on Android versions where Capacitor pads
-// the status bar outside the WebView. Floating preset menus have no scrim.
+// Match .app-dialog::backdrop where the status bar sits outside the WebView.
+// Floating preset menus have no scrim.
 function underBackdrop(hex: string, sheets: number) {
   if (!sheets) return hex;
   const transmission = .7 ** sheets;
@@ -32,7 +32,10 @@ export function useSystemBars(platform: string, path: string, scene: string, dar
     document.documentElement.dataset.platform = platform;
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', top);
     if (!Capacitor.isNativePlatform()) return;
-    if (platform === 'android') {
+    if (platform === 'openharmony') {
+      // ArkWeb draws the page and dialog backdrops under transparent bars.
+      void nativeSettings.setSystemBarAppearance({ dark, darkStatus, top, bottom }).catch(() => {});
+    } else if (platform === 'android') {
       let previous = -1;
       const update = () => {
         const sheets = document.querySelectorAll('dialog.app-dialog[open]:not(.anchored-dialog)').length;

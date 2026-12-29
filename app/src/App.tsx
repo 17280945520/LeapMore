@@ -1,5 +1,5 @@
 import { motionTiming } from './ui/iosMotion';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useSystemBars } from './platform/useSystemBars';
@@ -36,16 +36,19 @@ import { Icon } from './ui/Icon';
 import { Sheet, SheetButtons, useNativeBack, useIosEdgeBack } from './ui/components';
 import { widgetBridge } from './platform/widgets';
 import type { WidgetControlRequest } from './platform/widgets';
-import { deferred } from './ui/deferred';
+import { deferred, pageLoading } from './ui/deferred';
 
 const settings = () => import('./features/settings/pages');
 const vehicle = () => import('./features/vehicle/pages');
+// A persistent boundary lets startTransition retain the previous HarmonyOS
+// tab while the next tab's bundled code loads on first use.
+const tabBoundary = Capacitor.getPlatform() === 'openharmony' ? 'shared' : 'local';
 const AmapSettings = deferred(() => settings().then(m => m.AmapSettings));
 const AppAppearance = deferred(() => settings().then(m => m.AppAppearance));
 const BackgroundGuide = deferred(() => settings().then(m => m.BackgroundGuide));
 const CachePage = deferred(() => settings().then(m => m.CachePage));
 const Experiments = deferred(() => settings().then(m => m.Experiments));
-const Mine = deferred(() => settings().then(m => m.Mine));
+const Mine = deferred(() => settings().then(m => m.Mine), tabBoundary);
 const PrivacyPage = deferred(() => settings().then(m => m.PrivacyPage));
 const OperationPin = deferred(() => settings().then(m => m.OperationPin));
 const StateIdentitySettings = deferred(() => settings().then(m => m.StateIdentitySettings));
@@ -53,7 +56,7 @@ const States = deferred(() => settings().then(m => m.States));
 const ChargingPage = deferred(() => vehicle().then(m => m.ChargingPage));
 const ClimatePage = deferred(() => vehicle().then(m => m.ClimatePage));
 const DrivingLock = deferred(() => vehicle().then(m => m.DrivingLock));
-const EnergySurface = deferred(() => import('./features/records/Energy').then(m => m.EnergySurface));
+const EnergySurface = deferred(() => import('./features/records/Energy').then(m => m.EnergySurface), tabBoundary);
 const CabinRemotePage = deferred(() => import('./features/vehicle/ProximityPage').then(m => m.CabinRemotePage));
 
 const tabLabels = tabs.map(([, label]) => label);
@@ -263,19 +266,23 @@ function Screen() {
   useEffect(() => { if (atEnergy || !energyKey) setOpenedEnergy(energyKey); }, [atEnergy, energyKey]);
   const energyScroll = useRef({ key: '', top: 0 });
   const scrollKey = atEnergy ? energyKey : '';
-  const previousTab = useRef(-1);
+  // HarmonyOS also animates the two record tabs locally, in swipe order.
+  const chargeTab = platform === 'openharmony' && atRecords && onCharges;
+  const previousTab = useRef({ index: -1, chargeTab: false });
   useLayoutEffect(() => {
     const from = previousTab.current;
-    previousTab.current = main ? tab : -1;
+    previousTab.current = { index: main ? tab : -1, chargeTab };
     if (document.documentElement.dataset.androidPage || screen.current?.classList.contains('tab-swipe-active')) return;
-    if (!main || from < 0 || from === tab || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!main || from.index < 0 || (from.index === tab && from.chargeTab === chargeTab) ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const forward = from.index === tab ? chargeTab : tab > from.index;
     // Older Android WebViews re-rasterize the whole scroller on transform.
     const entry = body.current?.animate?.(platform === 'android' ? [{ opacity: .65 }, { opacity: 1 }] : [
-      { opacity: .88, transform: `translateX(${tab > from ? 8 : -8}px)` },
+      { opacity: .88, transform: `translateX(${forward ? 8 : -8}px)` },
       { opacity: 1, transform: 'translateX(0)' },
     ], motionTiming('tab', 170));
     return () => entry?.cancel();
-  }, [main, tab, platform]);
+  }, [main, tab, platform, chargeTab]);
   const focus = useRef(path);
   useLayoutEffect(() => {
     const viewport = body.current;
@@ -301,12 +308,8 @@ function Screen() {
   function changeTab(index: number) {
     if (index !== tab) navigate(tabs[index][0], { replace: true });
   }
-  return <div ref={screen} data-route={path.split('/')[1]} data-nav-concealed={navigationHidden || undefined}
-    className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '') + (swipeBack ? ' swipe-back-enabled' : '')}>
-    <div className="view app-view" ref={body} tabIndex={-1} {...tabSwipe} onScroll={atEnergy ? event => {
-      energyScroll.current = { key: energyKey, top: event.currentTarget.scrollTop };
-    } : undefined}>
-      <div className={'app-scroll-content' + (atAppearance ? ' appearance-scroll-content' : path === '/climate' ? ' climate-scroll-content' : '')}>
+  const content = (
+    <div className={'app-scroll-content' + (atAppearance ? ' appearance-scroll-content' : path === '/climate' ? ' climate-scroll-content' : '')}>
       {homeKey && !diagnosticViewer && (vehicleView || openedVehicle === homeKey) && <VehicleSurfaces key={'vehicle:' + homeKey} view={vehicleView} nightSky={nightSky} />}
       {homeKey && (atLocation || atHome && openedLocation === homeKey) &&
         <LocationPage key={'location:' + homeKey} active={atLocation} />}
@@ -375,7 +378,14 @@ function Screen() {
       </Routes>}
       {homeKey && <RecordSurfaces key={recordKey} active={atRecords ? onCharges ? 1 : 0 : undefined} preview={recordPreview} />}
       {energyKey && (atEnergy || openedEnergy === energyKey) && <EnergySurface key={'energy:' + energyKey} active={atEnergy} scope={recordKey} />}
-      </div>
+    </div>
+  );
+  return <div ref={screen} data-route={path.split('/')[1]} data-nav-concealed={navigationHidden || undefined}
+    className={'screen app-screen' + (compact ? ' compact' : '') + (path === '/home' ? ' home-screen bg-sky' : '') + (main ? ' with-nav' : '') + (swipeBack ? ' swipe-back-enabled' : '')}>
+    <div className="view app-view" ref={body} tabIndex={-1} {...tabSwipe} onScroll={atEnergy ? event => {
+      energyScroll.current = { key: energyKey, top: event.currentTarget.scrollTop };
+    } : undefined}>
+      {tabBoundary === 'shared' ? <Suspense fallback={pageLoading}>{content}</Suspense> : content}
     </div>
     <SentryCheck allowed={!!main || (m.booted && path === '/control')} />
     <ScreenNotice checkUpdates={!!main && (atHome || path === '/mine') && !commandOpen && !expiredAccount} />

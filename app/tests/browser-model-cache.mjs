@@ -7,7 +7,8 @@ import { browser } from './cdp.mjs';
 const base = process.env.LEAPMORE_DEMO_ORIGIN ?? 'http://127.0.0.1:5175/';
 const h5 = readFileSync(new URL('../public/car3d-demo/index.js', import.meta.url));
 const pack = entries => Buffer.from(zipSync(entries)).toString('base64');
-const tab = await browser(new URL('/@vite/client', base).href);
+// Keep the native cache stubs isolated from Vite's index.html fallback.
+const tab = await browser(new URL('/viewer/isolated.js', base).href);
 try {
   await tab.send('Page.bringToFront');
   const run = await tab.run(`(async () => {

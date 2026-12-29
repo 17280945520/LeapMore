@@ -39,6 +39,48 @@ async function exercise(params) {
   const w = frame.contentWindow;
   const controls = w.viewer.controls;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const distance = () => controls.getDistance();
+  const expectDistance = async (expected, label) => {
+    const deadline = performance.now() + 3000;
+    do {
+      await pause(60);
+      if (Math.abs(distance() - expected) < .02) return;
+    } while (performance.now() < deadline);
+    throw Error(label + ' distance ' + distance() + ', expected ' + expected);
+  };
+  const fit = distance();
+  send({ t: 'model-scale', percent: 70 });
+  await expectDistance(Math.min(fit / .7, 40), 'zoom out');
+  send({ t: 'orbit', azimuth: .28, pitch: -.09, zoom: 1 });
+  await pause(250);
+  const rotated = controls.getAzimuthalAngle();
+  send({ t: 'model-scale', percent: 120 });
+  await pause(250);
+  if (Math.abs(controls.getAzimuthalAngle() - rotated) > .01) throw Error('Scale reset the car angle');
+  const enlarged = Math.max(8, fit / 1.2);
+  send({ t: 'orbit-reset' });
+  await expectDistance(enlarged, 'reset to saved scale');
+  send({ t: 'orbit', azimuth: 0, pitch: 0, zoom: 1.5 });
+  await expectDistance(enlarged * 1.5, 'pinch after choosing scale');
+  send({ t: 'model-scale', percent: 120 });
+  send({ t: 'model-scale', percent: NaN });
+  await expectDistance(enlarged * 1.5, 'replaying preferences preserves temporary zoom');
+  send({ t: 'orbit-reset' });
+  await expectDistance(enlarged, 'double tap');
+  send({ t: 'surface', view: 'wrap' });
+  await pause(350);
+  const editor = distance();
+  send({ t: 'model-scale', percent: 85 });
+  await expectDistance(editor, 'wrap framing');
+  send({ t: 'surface', view: 'home' });
+  await pause(350);
+  // The SDK fits each surface again on entry. Compare ratios on that same fit.
+  const afterEditor = distance();
+  send({ t: 'model-scale', percent: 100 });
+  await expectDistance(afterEditor * .85, 'updated home framing');
+  const homeFit = distance();
+  send({ t: 'model-scale', percent: 120 });
+  await expectDistance(Math.max(8, homeFit / 1.2), 'enlarged home framing');
   const reports = [];
   for (const [angle, width, height, top, bottom] of [[-.42,390,540,130,430],[1.75,390,540,130,430],[-2.3,320,420,80,320]]) {
     frame.style.width = width + 'px';
@@ -47,6 +89,7 @@ async function exercise(params) {
     controls.setThetaImmediately(angle);
     controls.update();
     const start = controls.getAzimuthalAngle();
+    const startRadius = distance();
     id++;
     const opening = receive('tire-projection');
     send({ t: 'tire-view', id, open: true, top, bottom });
@@ -70,6 +113,7 @@ async function exercise(params) {
     });
     send({ t: 'tire-view', id, open: false });
     await pause(710);
+    await expectDistance(startRadius, 'tire view restored original zoom');
     const delta = controls.getAzimuthalAngle() - start;
     reports.push({ wheels, points, restored: Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) });
   }

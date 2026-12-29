@@ -120,9 +120,13 @@ function useWidgetSummary(data: ReturnType<typeof useWidgetData>, direct: boolea
     state, sentry: commands.sentryActive, charging: commands.chargeLabel, chargeStatus: current.charging, power,
     inside: value(current.inside, 1) + '℃', locked: commands.locked === null ? '锁状态未知' : commands.locked ? '已锁' : '未锁',
     odometer: model.canSee('mileage') ? (current.odometer?.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) ?? '—') + ' km' : '',
-    ...(canMap && mapImage && { mapImage, mapSource: appleMaps ? 'Apple 地图' : '高德地图' }),
+    ...(canMap && mapImage && { mapImage, mapSource: appleMaps ? 'Apple 地图' : '高德地图',
+      ...(Capacitor.getPlatform() === 'ios' && model.mapChoice === 'system' && { mapAutoScheme: model.colorScheme }) }),
     canLocate: model.canSee('location'),
-    colorScheme: model.colorScheme, climateOn: !!commands.climateOn, trunkOpen: commands.trunk === true,
+    // The launcher can change appearance while the app is suspended. Only
+    // previews and Android RemoteViews need an already resolved palette.
+    colorScheme: ['ios', 'openharmony'].includes(Capacitor.getPlatform()) ? model.theme : model.colorScheme,
+    climateOn: !!commands.climateOn, trunkOpen: commands.trunk === true,
     lockAction: controls[0].label, climateAction: controls[1].label, trunkAction: controls[2].label, findAction: controls[3].label,
     simulated: model.simulated, canLock: controls[0].enabled, canControl: controls[1].enabled,
     canTrunk: controls[2].enabled, canFind: controls[3].enabled,
@@ -467,7 +471,7 @@ function WidgetSample({ size, active, sizing, data, fields, columns, summary, la
           summary: { ...summary, vehicle: 'preview', layouts, colorScheme: theme,
             ...(sample && { vehicleName: reev ? '增程示例' : '纯电示例', range: total, rangeLabel: caption,
               electricRange: dual ? electric : undefined, fuelRange: dual ? gas : undefined, fuel: reev ? fuel : '' }) } }}
-        key={JSON.stringify([model.profileScope, model.vehicleId, summary.canLocate, model.canSee('mileage'), size, columns])} /> :
+        key={JSON.stringify([model.profileScope, model.vehicleId, summary.canLocate, model.canSee('mileage'), size, columns, theme])} /> :
       <div className="widget-frame" style={sizing.frame}>
       <section className={'widget widget-' + size} style={{ ...colors, ...sizing.style } as CSSProperties}
         data-widget-theme={theme} data-tier={layout.tier} data-art={vehicleArt} data-tight={layout.tight || undefined} aria-label="桌面预览">

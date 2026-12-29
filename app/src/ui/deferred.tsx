@@ -9,14 +9,15 @@ function Unavailable() {
   </div>;
 }
 
-export function deferred<P extends object>(load: () => Promise<ComponentType<P>>) {
+export const pageLoading = <p className="loading" role="status">正在载入…</p>;
+
+export function deferred<P extends object>(load: () => Promise<ComponentType<P>>, boundary: 'local' | 'shared' = 'local') {
   const Page = lazy(async () => {
     const View = await load().catch(() => Unavailable);
     return { default: ({ viewProps }: { viewProps: P }) => <View {...viewProps} /> };
   });
   return function Deferred(props: P) {
-    return <Suspense fallback={<p className="loading" role="status">正在载入…</p>}>
-      <Page viewProps={props} />
-    </Suspense>;
+    const page = <Page viewProps={props} />;
+    return boundary === 'shared' ? page : <Suspense fallback={pageLoading}>{page}</Suspense>;
   };
 }

@@ -262,7 +262,35 @@ test('manual Harmony LAN check uses one credential-free HEAD, no proxy or redire
   assert.equal(closed, attempts);
 });
 
+test('Harmony bars remain transparent with independent icon contrast and reject invalid colors', async () => {
+  const { LeapSettings } = ark('LeapNative', common);
+  const writes: object[] = [];
+  const main = {
+    setWindowBackgroundColor: (color: string) => writes.push({ color }),
+    setWindowSystemBarProperties: async (properties: object) => { writes.push({ ...properties }); },
+  };
+  const plugin = new LeapSettings({ windowStage: { getMainWindowSync: () => main } });
+  const setBars = (top: string, bottom: string, darkStatus: boolean, dark: boolean) => new Promise<void>((resolve, reject) => {
+    plugin.methods.get('setSystemBarAppearance')({
+      getString: (key: string) => key === 'top' ? top : bottom,
+      getBoolean: (key: string) => key === 'darkStatus' ? darkStatus : dark,
+      resolve, rejectMessage: reject,
+    });
+  });
+  await setBars('#0D1728', '#ffffff', true, false);
+  await setBars('#d8e6f4', '#13191f', false, true);
+  await assert.rejects(setBars('bad', '#ffffff', false, false));
+  await assert.rejects(setBars('#ffffff', 'bad', false, false));
+  assert.deepEqual(writes, [
+    { color: '#ffffff' },
+    { statusBarColor: '#00000000', statusBarContentColor: '#ffffff', navigationBarColor: '#00000000', navigationBarContentColor: '#000000' },
+    { color: '#13191f' },
+    { statusBarColor: '#00000000', statusBarContentColor: '#000000', navigationBarColor: '#00000000', navigationBarContentColor: '#ffffff' },
+  ]);
+});
+
 test('large Harmony form gets a private descriptor and other sizes, revoked location or sign-out get no image', async () => {
+  const { decodeWidget } = ark('WidgetValues', {});
   const cache = new Map<string, unknown>([
     ['widget-101', 4],
     ['widget-102', 3],
@@ -310,14 +338,19 @@ test('large Harmony form gets a private descriptor and other sizes, revoked loca
     '@kit.FormKit': {
       formBindingData: { createFormBindingData: (values: any) => values },
       formProvider: {
-        updateForm: async (id: string, values: any) => {
-          if (values.mapImage) assert.ok(active.has(values.formImages[values.mapImage.slice('memory://'.length)]));
+        updateForm: async (id: string, binding: any) => {
+          assert.equal(typeof binding.snapshot, 'string');
+          const values = decodeWidget(binding.snapshot);
+          assert.equal(values.formImages, undefined);
+          if (values.mapImage) assert.ok(active.has(binding.formImages[values.mapImage.slice('memory://'.length)]));
+          else assert.equal(binding.formImages, undefined);
           updates.push({ id, values });
         },
       },
     },
   };
-  const { LeapWidget } = ark('LeapNative', modules);
+  const native = ark('LeapNative', modules);
+  const { LeapWidget } = native;
   const widget = new LeapWidget({ cacheDir: '/testcache', config: { colorMode: 0 } });
   const jpeg = Buffer.from([255, 216, 2, 255, 217]).toString('base64');
   const publish = (summary?: object) =>
@@ -339,6 +372,51 @@ test('large Harmony form gets a private descriptor and other sizes, revoked loca
   await publish({ ...car, layouts: { large: { fields: ['doors'] } } });
   assert.equal(cache.get('updated'), fresh, 'layout/map changes never refresh a direct grant');
   assert.notEqual(updates[0].values.mapImage, updates[2].values.mapImage);
+  const { default: Ability } = ark('WidgetAbility', {
+    '../plugins/LeapNative': native,
+    '@kit.FormKit': { FormExtensionAbility: class {}, formInfo: { FormParam: { DIMENSION_KEY: 'size', IDENTITY_KEY: 'id' } } },
+  });
+  const ability = new Ability();
+  ability.context = { config: { fontSizeScale: 1.3 } };
+  for (const size of [2, '3', 4, undefined]) {
+    const initial = decodeWidget(ability.onAddForm({ parameters: { size } }).snapshot);
+    assert.equal(initial.dimension, Number(size ?? 3));
+    assert.equal(initial.fontScale, 1.3);
+    assert.equal(initial.vehicleName, 'sample');
+    assert.deepEqual(Array.from(initial.fields), size === 4 ? ['doors'] : []);
+  }
+  for (const snapshot of ['', '{', '{"canLock":"false"}']) {
+    const frame = decodeWidget(snapshot);
+    assert.equal(frame.stale, true);
+    assert.equal(frame.canLock, false);
+    assert.equal(frame.directTarget, '');
+  }
+  const stored = cache.get('summary');
+  cache.set('summary', '{');
+  cache.set('layouts', '{');
+  const blank = decodeWidget(ability.onAddForm({ parameters: { size: 4 } }).snapshot);
+  assert.equal(blank.vehicleName, '');
+  assert.equal(blank.canLocate, false);
+  assert.equal(blank.stale, true);
+  assert.equal(blank.directTarget, '');
+  cache.set('summary', stored);
+  for (const layouts of ['{', '{"large":{"fields":{}}}']) {
+    cache.set('layouts', layouts);
+    const recovered = decodeWidget(ability.onAddForm({ parameters: { size: 4 } }).snapshot);
+    assert.equal(recovered.vehicleName, car.vehicleName);
+    assert.deepEqual(Array.from(recovered.fields), ['doors', 'temperature']);
+  }
+  const expired = Date.now() - 910_000;
+  cache.set('updated', expired);
+  cache.set('direct-result-at', expired);
+  cache.set('direct-result', JSON.stringify({ ...car, mapImage: undefined, directFeedback: 'done', colorScheme: 'light' }));
+  for (const mode of ['system', 'dark', 'light']) {
+    await publish({ ...car, colorScheme: mode });
+    assert.equal(cache.get('updated'), expired);
+    assert.equal(cache.get('direct-result-at'), expired);
+    assert.equal(updates.at(-2).values.colorScheme, mode);
+    assert.equal(updates.at(-2).values.stale, true);
+  }
   await publish({ ...car, canLocate: false });
   assert.equal(updates.at(-2).values.mapImage, '');
   assert.equal(files.size, 0);

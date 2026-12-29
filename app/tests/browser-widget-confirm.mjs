@@ -14,6 +14,8 @@ function installBridge(platform) {
   // must retain any newer per-size choices written by the test.
   if (!sessionStorage.getItem('widget-layout-fixture')) {
     sessionStorage.setItem('widget-layout-fixture', '1');
+    // Another test on this origin can leave the application in a fixed theme.
+    localStorage.removeItem('leapmore.theme');
     localStorage.removeItem('leapmore.widget.layouts');
     localStorage.setItem('leapmore.widget.upperScale', '1.1');
   }
@@ -33,10 +35,13 @@ function installBridge(platform) {
       if (plugin === 'LeapWidget' && op === 'preview') {
         const { size, columns, width, height } = options;
         window.previews ??= {};
-        window.previews[size] = { columns, layout: options.summary.layouts[size] };
+        window.previews[size] = { columns, layout: options.summary.layouts[size], theme: options.summary.colorScheme };
         return { width, height, actual: false, image: document.createElement('canvas').toDataURL() };
       }
-      if (plugin === 'LeapWidget' && op === 'update') window.publishedLayouts = options.summary.layouts;
+      if (plugin === 'LeapWidget' && op === 'update') {
+        window.publishedLayouts = options.summary.layouts;
+        window.publishedTheme = options.summary.colorScheme;
+      }
       if (plugin === 'LeapWidget' && op === 'take') {
         const result = pending;
         pending = {};
@@ -74,6 +79,10 @@ for (const platform of ['ios', 'openharmony', 'android']) {
   try {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + installBridge + ')(' + JSON.stringify(platform) + ')' });
     await page.navigate(origin);
+    for (let i = 0; i < 80 && !await page.run('!!window.publishedTheme'); i++) await wait(75);
+    const resolved = await page.run('document.documentElement.dataset.theme');
+    assert.ok(['light', 'dark'].includes(resolved));
+    assert.equal(await page.run('window.publishedTheme'), platform === 'android' ? resolved : 'system');
     if (platform === 'android') {
       await page.navigate(new URL('#/widgets', origin).href);
       await shown(page, '.widget-columns button:last-child');
@@ -187,6 +196,10 @@ for (const platform of ['ios', 'openharmony', 'android']) {
     } else {
       await confirmTitle(page, '鸣笛寻车');
       await cancel(page);
+      await page.navigate(new URL('#/widgets', origin).href);
+      await shown(page, '.widget-desktop [aria-hidden=false] img[alt="桌面预览"]');
+      await expectPreview(page, 'medium');
+      assert.equal(await page.run('window.previews.medium.theme'), resolved);
       await page.run('window.widgetPress({action:"climate"})');
       await confirmTitle(page, '空调');
       await cancel(page);

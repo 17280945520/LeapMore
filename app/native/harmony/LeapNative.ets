@@ -1,5 +1,5 @@
 import { CapacitorPlugin, PluginCall } from 'harmony-capacitor';
-import { abilityAccessCtrl, bundleManager, shortcutManager, common, ConfigurationConstant, Permissions } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, shortcutManager, common, Permissions } from '@kit.AbilityKit';
 import { util, url } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
 import { WidgetValues } from '../widget/WidgetValues';
@@ -50,6 +50,23 @@ export class LeapSettings extends CapacitorPlugin {
     this.registerMethod('setBackState', call => {
       this.handlesBack = call.getBoolean('handled');
       call.resolve();
+    });
+    this.registerMethod('setSystemBarAppearance', call => {
+      const top = call.getString('top'), bottom = call.getString('bottom');
+      if (!/^#[0-9a-f]{6}$/i.test(top) || !/^#[0-9a-f]{6}$/i.test(bottom)) {
+        reject(call, '无效的系统栏颜色');
+        return;
+      }
+      try {
+        // ArkWeb paints the background and modal scrims behind both bars.
+        // Only change icon contrast here, leaving the system theme intact.
+        const main = this.context.windowStage.getMainWindowSync();
+        main.setWindowBackgroundColor(bottom);
+        main.setWindowSystemBarProperties({
+          statusBarColor: '#00000000', statusBarContentColor: call.getBoolean('darkStatus') ? '#ffffff' : '#000000',
+          navigationBarColor: '#00000000', navigationBarContentColor: call.getBoolean('dark') ? '#ffffff' : '#000000',
+        }).then(() => call.resolve()).catch(() => reject(call, '无法设置系统栏颜色'));
+      } catch { reject(call, '无法设置系统栏颜色'); }
     });
     this.registerMethod('open', call => {
       if (call.getString('target') !== 'app') { reject(call, '请进入系统设置'); return; }
@@ -810,17 +827,32 @@ export function widgetPrefs(context: common.Context): preferences.Preferences {
 export function widgetSummary(prefs: preferences.Preferences): VehicleSummary {
   const at = prefs.getSync('updated', 0) as number;
   const key = at > 0 && at === prefs.getSync('direct-result-at', 0) ? 'direct-result' : 'summary';
-  const value = JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
+  let value: VehicleSummary = {};
+  try {
+    const stored = JSON.parse(prefs.getSync(key, '{}') as string) as VehicleSummary;
+    if (stored && typeof stored.vehicleName === 'string' && stored.vehicleName.trim()) value = stored;
+  } catch {} // Incomplete writes must not prevent the launcher from adding a form.
   // A pending direct-action result and the last report share the same presentation.
+  value.colorScheme = prefs.getSync('color-scheme', value.colorScheme ?? 'system') as string;
   value.upperScale = prefs.getSync('upper-scale', value.upperScale ?? 1) as number;
-  value.layouts = JSON.parse(prefs.getSync('layouts', '{}') as string) as Record<string, WidgetTuning>;
+  try {
+    value.layouts = JSON.parse(prefs.getSync('layouts', '{}') as string) as Record<string, WidgetTuning>;
+  } catch { value.layouts = undefined; }
   return value;
 }
-export function widgetData(prefs: preferences.Preferences, dimension: number, systemMode?: ConfigurationConstant.ColorMode,
+interface CardBinding { snapshot: string; formImages?: Record<string, number>; }
+
+function cardBinding(values: WidgetValues, images?: Record<string, number>): formBindingData.FormBindingData {
+  const binding: CardBinding = { snapshot: JSON.stringify(values) };
+  if (images) binding.formImages = images;
+  return formBindingData.createFormBindingData(binding);
+}
+
+export function widgetData(prefs: preferences.Preferences, dimension: number,
   fontScale: number = 1): formBindingData.FormBindingData {
   const value = widgetSummary(prefs);
   const updated = prefs.getSync('updated', 0) as number;
-  return formBindingData.createFormBindingData(widgetValues(value, dimension, updated, systemMode, fontScale));
+  return cardBinding(widgetValues(value, dimension, updated, fontScale));
 }
 
 // The card host receives only a small, pre-rendered JPEG. Don't put image
@@ -856,31 +888,32 @@ function saveMap(context: common.Context, prefs: preferences.Preferences, value?
 export async function refreshWidget(context: common.UIAbilityContext | common.FormExtensionContext, prefs: preferences.Preferences, id: string): Promise<void> {
   const dimension = prefs.getSync('widget-' + id, 2) as number;
   const values = widgetValues(widgetSummary(prefs), dimension, prefs.getSync('updated', 0) as number,
-    context.config.colorMode, context.config.fontSizeScale ?? 1);
+    context.config.fontSizeScale ?? 1);
+  let images: Record<string, number> | undefined;
   let file: fileIo.File | undefined;
   const name = prefs.getSync('map-cache', '') as string;
   if (dimension === 4 && values.canLocate && !values.simulated && mapFile(name)) {
     try {
       file = fileIo.openSync(context.cacheDir + '/' + name, fileIo.OpenMode.READ_ONLY);
-      const images: Record<string, number> = {};
+      images = {};
       images[name] = file.fd;
-      values.formImages = images;
       values.mapImage = 'memory://' + name;
     } catch {} // Evicted caches fall back to the normal two-column readings.
   }
   try {
-    await formProvider.updateForm(id, formBindingData.createFormBindingData(values));
+    await formProvider.updateForm(id, cardBinding(values, images));
   } finally { if (file) fileIo.closeSync(file); }
 }
 
-function widgetValues(value: VehicleSummary, dimension: number, updated: number, systemMode: ConfigurationConstant.ColorMode | undefined,
-  fontScale: number): WidgetValues {
-  const stale = Date.now() - updated > 900_000;
+function widgetValues(value: VehicleSummary, dimension: number, updated: number, fontScale: number): WidgetValues {
+  const age = Date.now() - updated;
+  const stale = !value.vehicleName || !updated || !Number.isFinite(age) || age < 0 || age > 900_000;
   // Older and partial snapshots must keep the combined range intact.
   const distance = /^\d+(?:[.,]\d+)? km$/;
   const splitRange = distance.test(value.electricRange ?? '') && distance.test(value.fuelRange ?? '');
   const tuning = value.layouts?.[dimension === 2 ? 'small' : dimension === 4 ? 'large' : 'medium'];
-  const requested = tuning?.fields ?? (dimension === 4 ? ['tires', 'doors', 'temperature', 'mileage'] : []);
+  const requested = tuning && Array.isArray(tuning.fields) ? tuning.fields :
+    (dimension === 4 ? ['tires', 'doors', 'temperature', 'mileage'] : []);
   const fields: string[] = [];
   for (const key of requested) {
     if (fields.includes(key)) continue;
@@ -909,7 +942,7 @@ function widgetValues(value: VehicleSummary, dimension: number, updated: number,
     electricRange: splitRange ? value.electricRange ?? '' : '',
     fuelRange: splitRange ? value.fuelRange ?? '' : '',
     rangeLabel: value.rangeLabel ?? '续航',
-    colorScheme: value.colorScheme ?? (systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light'),
+    colorScheme: value.colorScheme ?? 'system',
     climateOn: value.climateOn === true,
     trunkOpen: value.trunkOpen === true,
     soc: value.soc ?? '—',
@@ -933,6 +966,15 @@ function widgetValues(value: VehicleSummary, dimension: number, updated: number,
     directTrunk: value.directActions?.['trunk'] ?? '',
     directFind: value.directActions?.['find'] ?? '',
   };
+}
+
+// Builds through 0.2.4 stored the resolved palette in the vehicle report.
+function withoutLegacyTheme(report: string): string {
+  try {
+    const value = JSON.parse(report) as VehicleSummary;
+    value.colorScheme = undefined;
+    return JSON.stringify(value);
+  } catch { return ''; }
 }
 
 export class LeapWidget extends CapacitorPlugin {
@@ -987,11 +1029,13 @@ export class LeapWidget extends CapacitorPlugin {
       const prefs = widgetPrefs(this.context);
       const forms = await this.installed(prefs);
       const at = prefs.getSync('updated', 0) as number;
+      const summary = widgetSummary(prefs);
       const result: WidgetState = {
         extensionPresent: true, shared: true, configurationKnown: true,
         configured: forms.size > 0,
-        read: false, updatedAt: at, issue: at === 0 ? 'empty' : prefs.getSync('refresh-pending', false) ? 'partial' : '',
-        rangeMissing: widgetSummary(prefs).range === '— km',
+        read: false, updatedAt: at, issue: at === 0 ? 'empty' : !summary.vehicleName ? 'unreadable' :
+          prefs.getSync('refresh-pending', false) ? 'partial' : '',
+        rangeMissing: !summary.range || summary.range === '— km',
       };
       call.resolve(result);
     });
@@ -1032,7 +1076,7 @@ export class LeapWidget extends CapacitorPlugin {
       const config = this.context.config;
       const font = custom ? call.getNumber('fontScale') : config.fontSizeScale ?? 1;
       const summary = call.getObject('summary') as VehicleSummary;
-      const values = widgetValues(summary, family, Date.now(), config.colorMode, font);
+      const values = widgetValues(summary, family, Date.now(), font);
       pixels = await this.snapshot(values, width, height);
       packer = image.createImagePacker();
       const bytes = await packer.packToData(pixels, { format: 'image/png', quality: 100 });
@@ -1063,6 +1107,7 @@ export class LeapWidget extends CapacitorPlugin {
         prefs.deleteSync('direct-result-at');
         prefs.putSync('summary', '{}');
         prefs.putSync('updated', 0);
+        prefs.deleteSync('color-scheme');
         prefs.deleteSync('upper-scale');
         prefs.deleteSync('layouts');
       } else {
@@ -1074,12 +1119,15 @@ export class LeapWidget extends CapacitorPlugin {
         summary.mapSource = undefined;
         summary.layouts = undefined;
         summary.upperScale = undefined;
+        prefs.putSync('color-scheme', summary.colorScheme ?? 'system');
+        summary.colorScheme = undefined;
         const report = JSON.stringify(summary);
         // Resizing cannot turn an expired snapshot into a fresh control grant
         // or discard feedback from a direct action made after the last report.
         prefs.putSync('upper-scale', scale);
         prefs.putSync('layouts', layouts);
-        if (report !== prefs.getSync('summary', '')) {
+        const previous = prefs.getSync('summary', '') as string;
+        if (report !== previous && report !== withoutLegacyTheme(previous)) {
           prefs.deleteSync('direct-result');
           prefs.deleteSync('direct-result-at');
           prefs.putSync('summary', report);

@@ -81,6 +81,50 @@ try {
   await tab.reload();
   await until('!!document.querySelector(".tabbar")');
   assert.equal(await tab.run('!!document.querySelector(".tabbar.nav-glass")'), false, 'HarmonyOS ignores the previously enabled glass experiment');
+  // Approximate the Mate 90 Pro's ArkWeb insets, in CSS pixels.
+  await tab.run(`document.documentElement.style.setProperty('--safe-top', '39px');
+    document.documentElement.style.setProperty('--safe-bottom', '28px')`);
+  await until(`document.querySelector('.hero-title .name-btn')?.getBoundingClientRect().top >= 39
+    && Math.abs(document.querySelector('.tabbar').getBoundingClientRect().bottom - (innerHeight - 28)) < 1`);
+  // A document-level snapshot would paint scrolled content over the live tab bar.
+  const canCapture = await tab.run(`(() => {
+    window.tabLoading = false;
+    window.tabObserver = new MutationObserver(() => {
+      if (document.querySelector('.app-view .loading[role=status]')) window.tabLoading = true;
+    });
+    window.tabObserver.observe(document.querySelector('.app-view'), { childList: true, subtree: true });
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const start = document.startViewTransition.bind(document);
+    window.pageCaptures = [];
+    document.startViewTransition = (...args) => {
+      window.pageCaptures.push(document.documentElement.dataset.androidPage);
+      return start(...args);
+    };
+    return true;
+  })()`);
+  for (const [label, route] of [['统计', 'energy'], ['我的', 'mine'], ['统计', 'energy'], ['记录', 'records'], ['车辆', 'home']]) {
+    await tab.click(`.tabbar [aria-label="${label}"]`);
+    await until(`document.querySelector('.app-screen')?.dataset.route === '${route}' && !document.documentElement.dataset.androidPage`);
+    if (route === 'records') {
+      for (const index of [1, 0]) {
+        await tab.click(`#record-tab-${index}`);
+        await until(`!!document.querySelector('#record-tab-${index}[aria-selected=true]') && !document.documentElement.dataset.androidPage`);
+      }
+    }
+  }
+  await tab.run('window.tabObserver.disconnect()');
+  assert.equal(await tab.run('window.tabLoading'), false, 'first visit keeps the prior tab visible while loading');
+  if (canCapture) assert.deepEqual(await tab.run('window.pageCaptures'), [], 'HarmonyOS tabs stay under the bottom bar');
+  await tab.run('location.hash="/location"');
+  await until(`(() => {
+    const map = document.querySelector('.location-page .amap-view');
+    const roads = map?.querySelector('.illustrated-map')?.getBoundingClientRect();
+    return roads && parseFloat(map.style.getPropertyValue('--map-bottom')) > 0
+      && roads.top <= 0 && roads.bottom >= innerHeight;
+  })()`);
+  if (canCapture) assert.deepEqual(await tab.run('window.pageCaptures'), ['forward'], 'detail pages still use full-page transitions');
+  await tab.run(`document.documentElement.style.removeProperty('--safe-top');
+    document.documentElement.style.removeProperty('--safe-bottom')`);
   await tab.run('location.hash="/mine/experiments"');
   await until('!!document.querySelector("[role=switch][aria-label=自动签到]")');
   assert.equal(await tab.run('!!document.querySelector("[aria-label=液态玻璃底栏]")'), false, 'HarmonyOS no longer exposes a glass experiment switch');

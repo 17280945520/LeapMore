@@ -21,6 +21,7 @@ type Props = {
   home: boolean;
   visible: boolean;
   quality: string;
+  scale: number;
   motionLevel: number;
   tireView?: TireView;
   onTireProjection?: (position: TireProjection | null) => void;
@@ -92,6 +93,8 @@ export function ImportedModel(props: Props) {
     let observer: ResizeObserver | undefined;
     let frameId = 0, ready = false, disposed = false;
     let previewKey = '';
+    let previewScale = latest.current.scale;
+    let previewTimer: ReturnType<typeof setTimeout> | undefined;
     let applied: string | undefined;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     let wheels: Vector3[] | null | undefined;
@@ -109,6 +112,7 @@ export function ImportedModel(props: Props) {
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(frameId);
+      clearTimeout(previewTimer);
       observer?.disconnect();
       reduced?.removeEventListener?.('change', visibilityChanged);
       document.removeEventListener('visibilitychange', visibilityChanged);
@@ -177,14 +181,19 @@ export function ImportedModel(props: Props) {
         progress = target ? Math.min(1, progress + step) : Math.max(0, progress - step);
         previousFrame = progress === target ? undefined : now;
         turningLocked.current = progress > 0;
-        car.rotation.y = frameImported(camera, size, width, height, options.home, rotation.current, view, progress);
+        car.rotation.y = frameImported(camera, size, width, height, options.home, rotation.current, view, progress, options.scale);
         renderer.render(scene, camera);
         if (document.documentElement.dataset.platform === 'ios' && !reduced?.matches && progress === target &&
           !pointer.current && typeof createImageBitmap === 'function') {
           // Imported files draw directly into this page. Only save a settled
           // composition, never an image for every frame of driving animation.
-          const key = [width, height, options.home, options.paint, progress, rotation.current].join('/');
-          if (key !== previewKey) {
+          if (previewScale !== options.scale) {
+            previewScale = options.scale;
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(() => { previewTimer = undefined; schedule(); }, 150);
+          }
+          const key = [width, height, options.home, options.paint, options.scale, progress, rotation.current].join('/');
+          if (!previewTimer && key !== previewKey) {
             previewKey = key;
             void createImageBitmap(surface).then(frame => {
               if (disposed || previewKey !== key) frame.close();
@@ -243,7 +252,7 @@ export function ImportedModel(props: Props) {
     return cleanup;
   }, [bytes, config, format, visible]);
 
-  useEffect(() => redraw.current(), [home, quality, paint, props.motionLevel, props.background]);
+  useEffect(() => redraw.current(), [home, quality, paint, props.scale, props.motionLevel, props.background]);
   useEffect(() => {
     pointer.current = null;
     if (!tireView) reported.current = '';

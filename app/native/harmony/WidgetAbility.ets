@@ -6,7 +6,8 @@ import { handleWidgetTap } from './WidgetDirect';
 export default class WidgetAbility extends FormExtensionAbility {
   onAddForm(want: Want): formBindingData.FormBindingData {
     const id = want.parameters?.[formInfo.FormParam.IDENTITY_KEY] as string;
-    const dimension = want.parameters?.[formInfo.FormParam.DIMENSION_KEY] as number ?? 2;
+    const requested = Number(want.parameters?.[formInfo.FormParam.DIMENSION_KEY]);
+    const dimension = requested === 2 || requested === 4 ? requested : 3;
     const prefs = widgetPrefs(this.context);
     if (id) {
       prefs.putSync('widget-' + id, dimension);
@@ -15,7 +16,7 @@ export default class WidgetAbility extends FormExtensionAbility {
         setTimeout(() => { this.onUpdateForm(id); }, 100);
       }
     }
-    return widgetData(prefs, dimension, this.context.config.colorMode, this.context.config.fontSizeScale);
+    return widgetData(prefs, dimension, this.context.config.fontSizeScale);
   }
   onUpdateForm(formId: string): void {
     const prefs = widgetPrefs(this.context);
