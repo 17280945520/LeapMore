@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.leapmore.app',
-  appName: 'LeapMore',
+  appName: '钱凡的零跑',
   webDir: 'dist',
   loggingBehavior: 'none',
   // Android WebView needs mixed content for ws:// on a user-configured local HA.
@@ -10,4 +10,5 @@ const config: CapacitorConfig = {
   ios: { contentInset: 'never' },
   plugins: { CapacitorHttp: { enabled: false } },
 };
+
 export default config;
